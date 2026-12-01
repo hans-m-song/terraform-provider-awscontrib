@@ -7,6 +7,7 @@ import (
 
 	"github.com/hans-m-song/terraform-provider-awscontrib/internal/conns"
 	connectservice "github.com/hans-m-song/terraform-provider-awscontrib/internal/service/connect"
+	directoryservicedata "github.com/hans-m-song/terraform-provider-awscontrib/internal/service/directoryservicedata"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -240,6 +241,7 @@ func New(version string) func() provider.Provider {
 				connectservice.HoursOfOperationOverrideResourceFactory(),
 				dataTableResourceFactory,
 				dataTableRecordResourceFactory,
+				directoryservicedata.NewGroupMemberResource,
 			},
 			dataSourceConstructors: []func() datasource.DataSource{
 				connectservice.PhoneNumberDataSourceFactory(),

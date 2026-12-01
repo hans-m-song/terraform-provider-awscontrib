@@ -12,6 +12,14 @@ Task and milestone IDs are immutable. Removed IDs are not reused.
 | Blocked | A recorded external decision or dependency prevents progress. |
 | Complete | Acceptance criteria and verification gates have passed. |
 
+## M16 — Directory Service Data group membership
+
+### M16-T01 — Manage one direct grant
+
+- Complete. Owner accepted the preview and authorized release on 2026-12-01.
+- Mocked Framework lifecycle tests cover read-only import, recreation after external removal, preservation of unrelated members on destroy, SID mismatches, and read failures. Lookup tests cover trusted-domain scope and pagination.
+- The owner reported successful operation. Automated verification uses local fixtures.
+
 ## M15 — AWS provider tagging conventions
 
 ### M15-T01 — Provider tag configuration and data-table lifecycle

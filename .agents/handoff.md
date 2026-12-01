@@ -2,9 +2,13 @@
 
 ## Updated
 
-2026-11-28, Australia/Brisbane.
+2026-12-01, Australia/Brisbane.
 
-## Current discovery batch
+## Directory Service Data membership batch
+
+The owner confirmed M16-T01 works well and authorized release on 2026-12-01. Accepted preview SHA-256 was 3b00a95237b54fb53298084d51e8cbd1483c024c70b7c7e9c3111807d925d6ec, built from the working tree based on 58cd9f6. Release target is v0.4.10 via the tag-triggered GitHub Actions workflow. The resource reference includes comma-separated import examples and SID verification limits. No agent-run AWS calls. Preserve the unrelated untracked docs/agent-workspace-phone-book.md.
+
+## Previous discovery batch
 
 The owner accepted the four plural Connect data sources on 2026-11-28 and authorized v0.4.9. M2-T04 fixture-free tests cover all four Framework Read paths, pagination, error handling, type and tag filters, empty results, nullable fields and registration. Full unit tests, focused race checks, build, lint and reproducible reference generation passed. No live AWS verification. Release via the v0.4.9 tag and verify the GitHub artifacts and Terraform Registry listing.
 

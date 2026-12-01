@@ -1,5 +1,9 @@
 ## Unreleased
 
+## 0.4.10 (2026-12-01)
+
+- Add `awscontrib_directoryservicedata_group_member` to manage and import individual direct grants in AWS Managed Microsoft AD.
+
 ## 0.4.9 (2026-11-28)
 
 FEATURES:

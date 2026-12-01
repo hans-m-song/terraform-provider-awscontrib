@@ -32,6 +32,8 @@ Do not place credentials in Terraform configuration. Configure credentials throu
 
 ## Resources
 
+- [`awscontrib_directoryservicedata_group_member`](docs/resources/directoryservicedata_group_member.md)
+
 - [`awscontrib_connect_queue_quick_connect_associations`](docs/resources/connect_queue_quick_connect_associations.md)
 - [`awscontrib_connect_hours_of_operation_override`](docs/resources/connect_hours_of_operation_override.md)
 - [`awscontrib_connect_data_table`](docs/resources/connect_data_table.md)

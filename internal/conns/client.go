@@ -5,6 +5,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
+	"github.com/aws/aws-sdk-go-v2/service/directoryservicedata"
 )
 
 type Client struct {
@@ -14,6 +15,9 @@ type Client struct {
 	connectOnce      sync.Once
 	connectClient    *awsconnect.Client
 	connectScheduler *connectScheduler
+
+	directoryServiceDataOnce   sync.Once
+	directoryServiceDataClient *directoryservicedata.Client
 }
 
 func (c *Client) Connect() *awsconnect.Client {
@@ -28,4 +32,12 @@ func (c *Client) Connect() *awsconnect.Client {
 	})
 
 	return c.connectClient
+}
+
+func (c *Client) DirectoryServiceData() *directoryservicedata.Client {
+	c.directoryServiceDataOnce.Do(func() {
+		c.directoryServiceDataClient = directoryservicedata.NewFromConfig(c.awsConfig)
+	})
+
+	return c.directoryServiceDataClient
 }

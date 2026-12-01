@@ -8,6 +8,8 @@ The first implemented feature was an Amazon Connect queue/quick-connect associat
 
 ## Current state
 
+The Directory Service Data resource manages a single direct grant to a user, group or computer and supports read-only import. See [group membership](resources/directoryservicedata_group_member.md) for identity and drift behavior.
+
 As of 2026-09-24, the provider bootstrap, the approved Amazon Connect lifecycle expansion, process-local request hardening, and data-table lookup are implemented:
 
 - the Go module is `github.com/hans-m-song/terraform-provider-awscontrib`;

@@ -65,18 +65,18 @@ func TestProviderSchemaTagConfiguration(t *testing.T) {
 	}
 }
 
-func TestProviderRegistersConnectResources(t *testing.T) {
+func TestProviderRegistersResources(t *testing.T) {
 	p := New("test")()
 	constructors := p.Resources(context.Background())
-	if len(constructors) != 4 {
-		t.Fatalf("expected four resource constructors, got %d", len(constructors))
-	}
-
 	expectedTypeNames := []string{
 		"awscontrib_connect_queue_quick_connect_associations",
 		"awscontrib_connect_hours_of_operation_override",
 		"awscontrib_connect_data_table",
 		"awscontrib_connect_data_table_record",
+		"awscontrib_directoryservicedata_group_member",
+	}
+	if len(constructors) != len(expectedTypeNames) {
+		t.Fatalf("expected %d resource constructors, got %d", len(expectedTypeNames), len(constructors))
 	}
 	for index, constructor := range constructors {
 		if constructor == nil {

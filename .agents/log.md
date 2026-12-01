@@ -2,6 +2,12 @@
 
 Only the main agent edits this file. Record verified decisions, rejected approaches, and reusable lessons. Do not record credentials, account identifiers, or personal information.
 
+## 2026-12-01 — Directory Service Data grant identity
+
+The owner confirmed the preview works well and authorized the v0.4.10 release on 2026-12-01. The specific live scenarios exercised were not reported.
+
+One resource owns one direct grant. Import uses directory_id,group_name,member_name[,member_realm] and reads both SIDs. The AWS write APIs address principals by name. Refresh and destroy check the recorded identifiers. After a confirmed removal clears state, a later creation resolves names anew. Changes between the final check and the write are also outside the SID guard. Treat ambiguous directory errors and unverifiable absent principals as diagnostics.
+
 ## 2026-10-13 — Approved AWS tagging conventions
 
 - The owner requested a PR. Implementation commit `a6f11ae` was pushed on `feat/aws-style-tagging`; GitHub connector PR creation returned HTTP 403 `Resource not accessible by integration`. No PR, merge, or release resulted. The owner prohibits `gh`; fallback requires an explicit exception or repaired connector permissions.

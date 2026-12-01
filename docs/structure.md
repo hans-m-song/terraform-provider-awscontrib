@@ -8,7 +8,9 @@
 ├── internal/
 │   ├── provider/                   provider schema, configuration, registration
 │   ├── conns/                      AWS SDK configuration, shared clients, request scheduling
-│   └── service/connect/            Connect resources, data sources, coordinators, tests
+│   └── service/
+│       ├── connect/                Connect resources, data sources, coordinators, tests
+│       └── directoryservicedata/   Direct group membership lifecycle and SID verification
 ├── examples/                       tfplugindocs example inputs
 ├── docs/                           generated references plus project docs
 ├── tools/                          separate module for generation tools
