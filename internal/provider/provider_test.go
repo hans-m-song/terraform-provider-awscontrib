@@ -74,6 +74,8 @@ func TestProviderRegistersResources(t *testing.T) {
 		"awscontrib_connect_data_table",
 		"awscontrib_connect_data_table_record",
 		"awscontrib_directoryservicedata_group_member",
+		"awscontrib_connect_user",
+		"awscontrib_connect_quick_connect",
 	}
 	if len(constructors) != len(expectedTypeNames) {
 		t.Fatalf("expected %d resource constructors, got %d", len(expectedTypeNames), len(constructors))

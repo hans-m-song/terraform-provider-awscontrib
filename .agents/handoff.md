@@ -2,7 +2,13 @@
 
 ## Updated
 
-2026-12-01, Australia/Brisbane.
+2026-12-03, Australia/Brisbane.
+
+## Connect user and quick connect release
+
+The owner accepted M17-T01 and M17-T02 and approved release on 2026-12-03. Accepted preview SHA-256 was `7e8f4a5080d4cbe942ac63bf9be2c13486551b225d3ddcffe32b04401bd20983`. The release checkout contains M17 from the working tree based on `09e2400`. The separate service pacing batch and the proposed hours-of-operation redesign are outside this release.
+
+Fixture-free unit and focused race tests, lint, build, and two matching documentation generations passed. A Terraform 1.14.0 run against a loopback fixture verified create and adopt, reconciliation, an empty subsequent plan, and retention on destroy. Signed publication is handled by the tag-triggered release workflow.
 
 ## Directory Service Data membership batch
 

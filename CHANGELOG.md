@@ -1,5 +1,9 @@
 ## Unreleased
 
+## 0.4.11 (2026-12-03)
+
+- Add `awscontrib_connect_user` and `awscontrib_connect_quick_connect` with opt-in adoption of existing objects and retention of adopted or imported objects on destroy.
+
 ## 0.4.10 (2026-12-01)
 
 - Add `awscontrib_directoryservicedata_group_member` to manage and import individual direct grants in AWS Managed Microsoft AD.

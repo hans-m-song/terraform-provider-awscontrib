@@ -12,6 +12,14 @@ Task and milestone IDs are immutable. Removed IDs are not reused.
 | Blocked | A recorded external decision or dependency prevents progress. |
 | Complete | Acceptance criteria and verification gates have passed. |
 
+## M17 — Idempotent Connect provisioning
+
+- Phase: accepted and locally verified on 2026-12-03 for v0.4.11. Mocked lifecycle tests, focused race tests, build, lint, and reproducible reference generation passed. A Terraform 1.14 loopback Connect fixture verified adoption, creation, reconciliation, an empty second plan, and destroy retention. No live AWS calls.
+- M17-T01 — Provision a Connect user by username. Verify an exact existing username can be adopted, an absent username is created, a subsequent plan is empty, and destroying the Terraform resources retains the adopted user.
+- M17-T02 — Provision a quick connect by name and expose its ID to the queue association resource. Verify adoption and creation, stable IDs, an empty subsequent plan, and preservation of the adopted quick connect on destroy.
+- Both tasks depend on the shared Connect client. Both support explicit import, require opt-in for first-apply adoption, and retain imported objects on destroy. One Terraform address owns each remote object.
+- Verify build, lint, schema generation, and examples before operator acceptance. Add focused mocked lifecycle and Framework tests after acceptance. Live AWS verification requires an owner-authorized fixture.
+
 ## M16 — Directory Service Data group membership
 
 ### M16-T01 — Manage one direct grant

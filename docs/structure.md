@@ -45,8 +45,10 @@ Registered lifecycle and lookup paths include:
 │           ├── coordinator.go      provider-local queue-keyed mutation locks
 │           ├── queue_quick_connect_associations_resource.go
 │           ├── queue_quick_connect_associations_resource_test.go
+│           ├── quick_connect_resource.go
 │           ├── quick_connects_data_source.go
 │           ├── profiles_data_source.go
+│           ├── user_resource.go
 │           ├── users_data_source.go
 │           ├── discovery_tags.go    Connect search tag conditions
 │           ├── phone_number_data_source.go

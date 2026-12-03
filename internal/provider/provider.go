@@ -62,7 +62,7 @@ func (p *AWSContribProvider) Schema(_ context.Context, _ provider.SchemaRequest,
 		},
 		Blocks: map[string]schema.Block{
 			"default_tags": schema.SingleNestedBlock{
-				MarkdownDescription: "Default tags for supported resources. Currently, only `awscontrib_connect_data_table` consumes these settings.",
+				MarkdownDescription: "Default tags for `awscontrib_connect_data_table`, `awscontrib_connect_user`, and `awscontrib_connect_quick_connect`.",
 				Attributes: map[string]schema.Attribute{
 					"tags": schema.MapAttribute{
 						MarkdownDescription: "Map of default tag keys and values.",
@@ -72,7 +72,7 @@ func (p *AWSContribProvider) Schema(_ context.Context, _ provider.SchemaRequest,
 				},
 			},
 			"ignore_tags": schema.SingleNestedBlock{
-				MarkdownDescription: "Tags matching these keys or prefixes are omitted during refresh for supported resources. Currently, only `awscontrib_connect_data_table` consumes these settings. Do not also configure ignored keys in the resource's `tags`, because omitted refreshed values can produce persistent differences.",
+				MarkdownDescription: "Tags matching these keys or prefixes are omitted during refresh for `awscontrib_connect_data_table`, `awscontrib_connect_user`, and `awscontrib_connect_quick_connect`. Do not also configure ignored keys in the resource's `tags`, because omitted refreshed values can produce persistent differences.",
 				Attributes: map[string]schema.Attribute{
 					"keys": schema.SetAttribute{
 						MarkdownDescription: "Tag keys to omit during refresh.",
@@ -242,6 +242,8 @@ func New(version string) func() provider.Provider {
 				dataTableResourceFactory,
 				dataTableRecordResourceFactory,
 				directoryservicedata.NewGroupMemberResource,
+				connectservice.UserResourceFactory(),
+				connectservice.QuickConnectResourceFactory(),
 			},
 			dataSourceConstructors: []func() datasource.DataSource{
 				connectservice.PhoneNumberDataSourceFactory(),

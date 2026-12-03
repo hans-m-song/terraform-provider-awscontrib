@@ -1,5 +1,14 @@
 # Durable project log
 
+## 2026-12-03 — Connect create or adopt
+
+- Approved explicit `adopt_existing` on `awscontrib_connect_user` and `awscontrib_connect_quick_connect`. Match an exact username or name within the instance on first apply and use the AWS ID thereafter. Retain adopted and imported objects on destroy. Newly created objects follow the normal destroy lifecycle.
+- Approval covers local implementation, examples, and static verification. Operator acceptance precedes automated tests.
+- Same-name `create_before_destroy` can bind the old AWS ID to the replacement and then delete it during destruction of the old resource. The documentation calls for default replacement ordering with adoption enabled. For users, legacy phone configuration rejects changes that would overwrite distinct channel-specific after-contact-work settings.
+
+Only the main agent edits this file. Record verified decisions, rejected approaches, and reusable lessons. Do not record credentials, account identifiers, or personal information.
+
+
 Only the main agent edits this file. Record verified decisions, rejected approaches, and reusable lessons. Do not record credentials, account identifiers, or personal information.
 
 ## 2026-12-01 — Directory Service Data grant identity

@@ -23,6 +23,11 @@ const (
 	maxDataTableTagValueSize = 256
 )
 
+type connectTagClient interface {
+	TagResource(context.Context, *awsconnect.TagResourceInput, ...func(*awsconnect.Options)) (*awsconnect.TagResourceOutput, error)
+	UntagResource(context.Context, *awsconnect.UntagResourceInput, ...func(*awsconnect.Options)) (*awsconnect.UntagResourceOutput, error)
+}
+
 func cloneDataTableTagConfig(config conns.TagConfig) conns.TagConfig {
 	cloned := conns.TagConfig{
 		DefaultTags:       make(map[string]string, len(config.DefaultTags)),
@@ -48,7 +53,7 @@ func dataTableEffectiveTagsFromTerraform(value types.Map, config conns.TagConfig
 				return nil, false, nil
 			}
 			if tagValue.IsNull() {
-				return nil, true, diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("tags").AtMapKey(key), "Null Data Table Tag Value", "tag values must be known strings; null values cannot be sent to Amazon Connect")}
+				return nil, true, diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("tags").AtMapKey(key), "Null Connect Tag Value", "Amazon Connect requires tag values to be known strings.")}
 			}
 			explicit[key] = tagValue.ValueString()
 		}
@@ -73,7 +78,7 @@ func dataTableEffectiveTagsFromTerraform(value types.Map, config conns.TagConfig
 		}
 	}
 	if len(effective) > maxDataTableTags {
-		diagnostics.AddAttributeError(path.Root("tags"), "Too Many Effective Data Table Tags", fmt.Sprintf("Amazon Connect permits at most %d effective tags per data table; the merged default and resource tag set has %d", maxDataTableTags, len(effective)))
+		diagnostics.AddAttributeError(path.Root("tags"), "Too Many Effective Connect Tags", fmt.Sprintf("Amazon Connect permits at most %d tags per resource. The merged default and resource tag set has %d.", maxDataTableTags, len(effective)))
 		return nil, true, diagnostics
 	}
 	return effective, true, nil
@@ -90,22 +95,22 @@ func validateDataTableDefaultTags(tags map[string]string) diag.Diagnostics {
 func validateDataTableTags(tags map[string]string, attributePath path.Path) diag.Diagnostics {
 	var diagnostics diag.Diagnostics
 	if len(tags) > maxDataTableTags {
-		diagnostics.AddAttributeError(attributePath, "Too Many Data Table Tags", fmt.Sprintf("Amazon Connect permits at most %d tags per data table; the configured set has %d", maxDataTableTags, len(tags)))
+		diagnostics.AddAttributeError(attributePath, "Too Many Connect Tags", fmt.Sprintf("Amazon Connect permits at most %d tags per resource. The configured set has %d.", maxDataTableTags, len(tags)))
 	}
 	for key, value := range tags {
 		keyPath := attributePath.AtMapKey(key)
 		switch {
 		case key == "":
-			diagnostics.AddAttributeError(keyPath, "Invalid Data Table Tag Key", "tag keys must contain at least one character")
+			diagnostics.AddAttributeError(keyPath, "Invalid Connect Tag Key", "tag keys must contain at least one character")
 		case strings.HasPrefix(key, "aws:"):
-			diagnostics.AddAttributeError(keyPath, "Reserved Data Table Tag Key", "tag keys beginning with aws: are reserved by Amazon Connect")
+			diagnostics.AddAttributeError(keyPath, "Reserved Connect Tag Key", "tag keys beginning with aws: are reserved by Amazon Connect")
 		case utf8.RuneCountInString(key) > maxDataTableTagKeySize:
-			diagnostics.AddAttributeError(keyPath, "Data Table Tag Key Too Long", fmt.Sprintf("tag keys must be no longer than %d characters", maxDataTableTagKeySize))
+			diagnostics.AddAttributeError(keyPath, "Connect Tag Key Too Long", fmt.Sprintf("tag keys must be no longer than %d characters", maxDataTableTagKeySize))
 		case !validDataTableTagKey(key):
-			diagnostics.AddAttributeError(keyPath, "Invalid Data Table Tag Key", "tag keys may contain Unicode letters, separators, and numbers, plus _ . : / = + - @")
+			diagnostics.AddAttributeError(keyPath, "Invalid Connect Tag Key", "tag keys may contain Unicode letters, separators, and numbers, plus _ . : / = + - @")
 		}
 		if utf8.RuneCountInString(value) > maxDataTableTagValueSize {
-			diagnostics.AddAttributeError(keyPath, "Data Table Tag Value Too Long", fmt.Sprintf("tag values must be no longer than %d characters", maxDataTableTagValueSize))
+			diagnostics.AddAttributeError(keyPath, "Connect Tag Value Too Long", fmt.Sprintf("tag values must be no longer than %d characters", maxDataTableTagValueSize))
 		}
 	}
 	return diagnostics
@@ -198,7 +203,7 @@ func dataTableTagsForRead(prior types.Map, remote map[string]string, config conn
 	return dataTableStringMapValue(result)
 }
 
-func reconcileDataTableTags(ctx context.Context, client dataTableClient, arn string, remote, desired map[string]string, config conns.TagConfig) error {
+func reconcileDataTableTags(ctx context.Context, client connectTagClient, arn string, remote, desired map[string]string, config conns.TagConfig) error {
 	current := filterDataTableTags(remote, config)
 	removed := make([]string, 0)
 	updated := make(map[string]string)
@@ -217,14 +222,14 @@ func reconcileDataTableTags(ctx context.Context, client dataTableClient, arn str
 		return nil
 	}
 	if arn == "" {
-		return fmt.Errorf("cannot reconcile data-table tags because Amazon Connect returned no ARN")
+		return fmt.Errorf("cannot reconcile tags because Amazon Connect returned no ARN")
 	}
 	sort.Strings(removed)
 	for start := 0; start < len(removed); start += maxDataTableTags {
 		end := min(start+maxDataTableTags, len(removed))
 		keys := removed[start:end]
 		if _, err := client.UntagResource(ctx, &awsconnect.UntagResourceInput{ResourceArn: aws.String(arn), TagKeys: keys}); err != nil {
-			return fmt.Errorf("could not remove data-table tags %q: %w", keys, err)
+			return fmt.Errorf("could not remove tags %q: %w", keys, err)
 		}
 	}
 	keys := make([]string, 0, len(updated))
@@ -239,7 +244,7 @@ func reconcileDataTableTags(ctx context.Context, client dataTableClient, arn str
 			tags[key] = updated[key]
 		}
 		if _, err := client.TagResource(ctx, &awsconnect.TagResourceInput{ResourceArn: aws.String(arn), Tags: tags}); err != nil {
-			return fmt.Errorf("could not add or update data-table tags %q: %w", keys[start:end], err)
+			return fmt.Errorf("could not add or update tags %q: %w", keys[start:end], err)
 		}
 	}
 	return nil

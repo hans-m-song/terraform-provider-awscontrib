@@ -43,8 +43,8 @@ provider "awscontrib" {
 
 ### Optional
 
-- `default_tags` (Block, Optional) Default tags for supported resources. Currently, only `awscontrib_connect_data_table` consumes these settings. (see [below for nested schema](#nestedblock--default_tags))
-- `ignore_tags` (Block, Optional) Tags matching these keys or prefixes are omitted during refresh for supported resources. Currently, only `awscontrib_connect_data_table` consumes these settings. Do not also configure ignored keys in the resource's `tags`, because omitted refreshed values can produce persistent differences. (see [below for nested schema](#nestedblock--ignore_tags))
+- `default_tags` (Block, Optional) Default tags for `awscontrib_connect_data_table`, `awscontrib_connect_user`, and `awscontrib_connect_quick_connect`. (see [below for nested schema](#nestedblock--default_tags))
+- `ignore_tags` (Block, Optional) Tags matching these keys or prefixes are omitted during refresh for `awscontrib_connect_data_table`, `awscontrib_connect_user`, and `awscontrib_connect_quick_connect`. Do not also configure ignored keys in the resource's `tags`, because omitted refreshed values can produce persistent differences. (see [below for nested schema](#nestedblock--ignore_tags))
 - `profile` (String) AWS shared configuration profile to use.
 - `region` (String) AWS Region to use. When omitted, the AWS SDK resolves the Region from its default configuration chain.
 

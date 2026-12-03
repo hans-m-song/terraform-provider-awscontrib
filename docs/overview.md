@@ -10,16 +10,16 @@ The first implemented feature was an Amazon Connect queue/quick-connect associat
 
 The Directory Service Data resource manages a single direct grant to a user, group or computer and supports read-only import. See [group membership](resources/directoryservicedata_group_member.md) for identity and drift behavior.
 
-As of 2026-09-24, the provider bootstrap, the approved Amazon Connect lifecycle expansion, process-local request hardening, and data-table lookup are implemented:
+The provider bootstrap, Amazon Connect lifecycle resources, process-local request hardening, and lookup data sources are implemented.
 
 - the Go module is `github.com/hans-m-song/terraform-provider-awscontrib`;
 - the provider type is `awscontrib` and server address is `registry.terraform.io/hans-m-song/awscontrib`;
 - provider configuration uses AWS SDK for Go v2 with optional `profile` and `region`; as of 2026-10-13, provider `default_tags` and `ignore_tags` blocks also carry resource tagging settings;
 - `internal/conns` owns AWS configuration and client construction;
 - one configured provider process reuses one Amazon Connect SDK client and paces every physical request attempt by API operation;
-- `internal/service/connect` owns four resources, three singular lookup data sources, and four plural discovery data sources;
+- `internal/service/connect` owns six resources, three singular lookup data sources, and four plural discovery data sources;
 - scaffold resources, data sources, actions, functions, and ephemeral resources have been removed;
-- registered resources manage queue/quick-connect associations, hours-of-operation overrides, combined data tables, and composite-key data-table records;
+- registered resources manage users, quick connects, queue/quick-connect associations, hours-of-operation overrides, combined data tables, and composite-key data-table records;
 - stable computed data-table and record identities are preserved during in-place planning so dependent records are not falsely replaced;
 - registered data sources look up phone numbers by full number, contact-flow modules by exact name, and data tables by ID or exact name;
 - maintained examples and generated reference documentation cover every registered surface;
@@ -151,6 +151,18 @@ Substring comparisons are literal and case-sensitive. Filters combine with AND. 
 
 When granting IAM access, check the corresponding list or search action and its dependent actions in the [Connect service authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_connect.html). Adding a tag filter can switch a query from a list operation to a search operation.
 
+## Connect user and quick connect provisioning
+
+The user and quick connect resources create new objects by default. With `adopt_existing = true`, their first apply looks up the exact, case-sensitive username or name in the specified instance. The provider adopts a unique match and reconciles the configured settings, or creates the object after a complete lookup finds no match. The provider rejects a same-name quick connect of a different type. An existing user's password is preserved. Providing a write-only password for a new Connect-managed user requires Terraform 1.11 or later.
+
+The adoption decision happens during apply. Terraform's initial plan shows a create action. After onboarding, the resources use the stored AWS ID and expose whether the object was adopted. Import uses `instance_id:user_id` or `instance_id:quick_connect_id` and reads remote settings without mutation. Destroy retains adopted and imported objects and deletes objects created by these resources. Assign each remote object to a single Terraform resource address across workspaces. The quick connect resource exposes its ID for the existing queue association resource.
+
+Use the default destroy-before-create ordering for replacement with the same username or name when adoption is enabled. With `create_before_destroy`, Terraform can adopt the object that the old resource still owns and then delete it when destroying the old resource. A retained object can be adopted again after a destroy-before-create replacement.
+
+Adoption requires permission to list and describe the chosen object. The user and quick connect resources apply the provider's default and ignored tags. On adoption, reconciliation can remove existing tags that are absent from the configured and default tags and do not match `ignore_tags`.
+
+See [user provisioning](resources/connect_user.md) and [quick connect provisioning](resources/connect_quick_connect.md) for examples and lifecycle details.
+
 ## Provider precedents
 
 Use [`terraform-provider-aws`](https://github.com/hashicorp/terraform-provider-aws) as the primary precedent for AWS SDK configuration, service packages, diagnostics, and acceptance testing. New AWS provider resources and data sources are expected to use AWS SDK for Go v2 and Terraform Plugin Framework.
@@ -165,6 +177,11 @@ Do not reproduce either provider's scale-specific abstractions until this reposi
 - [Framework provider configuration](https://developer.hashicorp.com/terraform/plugin/framework/providers)
 - [Configuring data sources](https://developer.hashicorp.com/terraform/plugin/framework/data-sources/configure)
 - [Framework acceptance tests](https://developer.hashicorp.com/terraform/plugin/framework/acctests)
+- [Terraform write-only resource arguments](https://developer.hashicorp.com/terraform/plugin/framework/resources/write-only-arguments)
+- [Amazon Connect `CreateUser`](https://docs.aws.amazon.com/connect/latest/APIReference/API_CreateUser.html)
+- [Amazon Connect `ListUsers`](https://docs.aws.amazon.com/connect/latest/APIReference/API_ListUsers.html)
+- [Amazon Connect `UpdateUserPhoneConfig`](https://docs.aws.amazon.com/connect/latest/APIReference/API_UpdateUserPhoneConfig.html)
+- [Amazon Connect `CreateQuickConnect`](https://docs.aws.amazon.com/connect/latest/APIReference/API_CreateQuickConnect.html)
 - [Amazon Connect `ListQuickConnects`](https://docs.aws.amazon.com/connect/latest/APIReference/API_ListQuickConnects.html)
 - [Amazon Connect `SearchQuickConnects`](https://docs.aws.amazon.com/connect/latest/APIReference/API_SearchQuickConnects.html)
 - [Existing singular `aws_connect_quick_connect` data source](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/connect_quick_connect)
