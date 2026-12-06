@@ -23,3 +23,10 @@ resource "awscontrib_connect_user" "example" {
     phone_type = "SOFT_PHONE"
   }
 }
+
+# Adopt a user that already exists and leave its settings managed in Connect.
+resource "awscontrib_connect_user" "existing" {
+  instance_id    = "aaaaaaaa-bbbb-cccc-dddd-111111111111"
+  username       = "existing-agent"
+  adopt_existing = true
+}

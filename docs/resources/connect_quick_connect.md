@@ -72,11 +72,12 @@ resource "awscontrib_connect_queue_quick_connect_associations" "example" {
 
 - `adopt_existing` (Boolean) Opt in to adopting one exact-name quick connect on the first apply. Defaults to false. Adoption requires exactly one same-name object of the configured type.
 - `description` (String) Optional quick-connect description. Omitting it preserves the current value during adoption and updates. Set it to an empty string to clear it.
+- `destroy_adopted` (Boolean) Allow Terraform to delete an adopted or imported quick connect during destroy or replacement. Defaults to false. Apply this setting before removing or replacing the resource so the provider can read it from state.
 - `tags` (Map of String) Resource-specific tags. Resource tags override provider default tags. Keys ignored by provider `ignore_tags` and AWS system tags are not managed.
 
 ### Read-Only
 
-- `adopted` (Boolean) Whether this resource adopted or imported the remote quick connect. Adopted quick connects are retained when this Terraform resource is destroyed.
+- `adopted` (Boolean) Whether this resource adopted or imported the remote quick connect.
 - `quick_connect_id` (String) Quick-connect identifier used by queue association resources and import.
 - `tags_all` (Map of String) All non-system, non-ignored tags applied to the quick connect, including provider default tags.
 

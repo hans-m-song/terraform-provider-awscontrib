@@ -2,7 +2,11 @@
 
 ## Updated
 
-2026-12-03, Australia/Brisbane.
+2026-12-06, Australia/Brisbane.
+
+## Connect user adoption and destroy opt-in release
+
+The owner accepted the combined M17-T03 and M17-T04 preview on 2026-12-06 and authorized v0.4.12. Preview SHA-256 `4f50150592fb6a34dd52393e65e32e128c4d0a47ee3a9809f0a2046e3f5fc12d`. Terraform 1.14 loopback runs verified adoption with omitted profiles and tags, an empty second plan, deletion using a saved opt-in, retention after revocation, and retention when upgrading state written by v0.4.11. No live AWS calls.
 
 ## Connect user and quick connect release
 

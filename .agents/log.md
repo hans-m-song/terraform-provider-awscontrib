@@ -1,5 +1,13 @@
 # Durable project log
 
+## 2026-12-05 — Opt-in destroy of adopted Connect objects
+
+Keep adoption provenance separate from deletion policy. `destroy_adopted` is a persisted per-resource opt-in for users and quick connects. The default retains adopted and imported objects. A successful apply must record the opt-in before Terraform deletes the resource during destroy, removal, or replacement.
+
+## 2026-12-05 — Minimal user adoption
+
+Keep instance ID and username as the lookup key. Omitted routing and security profile settings are read from the matched user; the provider validates both requirements on the branch that provisions a missing user. Use the persisted adoption marker to retain omitted tags even after the opt-in flag is removed. For adopted or imported users, a configured tag map enables default-tag reconciliation.
+
 ## 2026-12-03 — Connect create or adopt
 
 - Approved explicit `adopt_existing` on `awscontrib_connect_user` and `awscontrib_connect_quick_connect`. Match an exact username or name within the instance on first apply and use the AWS ID thereafter. Retain adopted and imported objects on destroy. Newly created objects follow the normal destroy lifecycle.

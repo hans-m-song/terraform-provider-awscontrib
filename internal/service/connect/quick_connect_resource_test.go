@@ -157,8 +157,8 @@ func TestQuickConnectResourceCreateAdoptsExactNameAcrossPages(t *testing.T) {
 	if response.Diagnostics.HasError() {
 		t.Fatalf("could not read adopted state: %v", response.Diagnostics)
 	}
-	if actual.QuickConnectID.ValueString() != quickConnectResourceID || !actual.Adopted.ValueBool() {
-		t.Fatalf("expected adopted identity %q, got id=%q adopted=%s", quickConnectResourceID, actual.QuickConnectID.ValueString(), actual.Adopted)
+	if actual.QuickConnectID.ValueString() != quickConnectResourceID || !actual.Adopted.ValueBool() || actual.DestroyAdopted.ValueBool() {
+		t.Fatalf("expected adopted identity %q retained by default, got id=%q adopted=%s destroy_adopted=%s", quickConnectResourceID, actual.QuickConnectID.ValueString(), actual.Adopted, actual.DestroyAdopted)
 	}
 
 	deleteResponse := &resource.DeleteResponse{}
@@ -335,13 +335,36 @@ func TestQuickConnectResourceDeleteRetainsImportedAndDeletesCreated(t *testing.T
 		}
 		var actual quickConnectResourceModel
 		imported.Diagnostics.Append(imported.State.Get(context.Background(), &actual)...)
-		if imported.Diagnostics.HasError() || !actual.Adopted.ValueBool() || actual.QuickConnectID.ValueString() != quickConnectResourceID {
+		if imported.Diagnostics.HasError() || !actual.Adopted.ValueBool() || actual.QuickConnectID.ValueString() != quickConnectResourceID || actual.DestroyAdopted.ValueBool() {
 			t.Fatalf("unexpected imported ownership state: %#v diagnostics=%v", actual, imported.Diagnostics)
 		}
 		response := &resource.DeleteResponse{}
 		implementation.Delete(context.Background(), resource.DeleteRequest{State: imported.State}, response)
 		if response.Diagnostics.HasError() || deleteCalls != 0 {
 			t.Fatalf("expected imported quick connect to be retained, deletes=%d diagnostics=%v", deleteCalls, response.Diagnostics)
+		}
+	})
+
+	t.Run("opted-in adopted quick connect is deleted by its recorded identity", func(t *testing.T) {
+		var deleteCalls int
+		client := &fakeQuickConnectResourceClient{
+			delete: func(_ context.Context, input *awsconnect.DeleteQuickConnectInput) (*awsconnect.DeleteQuickConnectOutput, error) {
+				deleteCalls++
+				if aws.ToString(input.InstanceId) != quickConnectResourceInstanceID || aws.ToString(input.QuickConnectId) != quickConnectResourceID {
+					t.Fatalf("unexpected delete identity: %#v", input)
+				}
+				return &awsconnect.DeleteQuickConnectOutput{}, nil
+			},
+		}
+		implementation := &quickConnectResource{client: client}
+		model := quickConnectResourceTestModel(true)
+		model.QuickConnectID = types.StringValue(quickConnectResourceID)
+		model.Adopted = types.BoolValue(true)
+		model.DestroyAdopted = types.BoolValue(true)
+		response := &resource.DeleteResponse{}
+		implementation.Delete(context.Background(), resource.DeleteRequest{State: quickConnectResourceState(t, model)}, response)
+		if response.Diagnostics.HasError() || deleteCalls != 1 {
+			t.Fatalf("expected opted-in adopted quick connect deletion, deletes=%d diagnostics=%v", deleteCalls, response.Diagnostics)
 		}
 	})
 
@@ -368,6 +391,35 @@ func TestQuickConnectResourceDeleteRetainsImportedAndDeletesCreated(t *testing.T
 	})
 }
 
+func TestQuickConnectResourceReadPreservesDestroyAdopted(t *testing.T) {
+	var describeCalls int
+	client := &fakeQuickConnectResourceClient{
+		describe: func(_ context.Context, input *awsconnect.DescribeQuickConnectInput) (*awsconnect.DescribeQuickConnectOutput, error) {
+			describeCalls++
+			if aws.ToString(input.InstanceId) != quickConnectResourceInstanceID || aws.ToString(input.QuickConnectId) != quickConnectResourceID {
+				t.Fatalf("unexpected describe identity: %#v", input)
+			}
+			return &awsconnect.DescribeQuickConnectOutput{QuickConnect: quickConnectResourceRemote(quickConnectResourceID, quickConnectResourceName, connecttypes.QuickConnectTypeUser)}, nil
+		},
+	}
+	implementation := &quickConnectResource{client: client}
+	model := quickConnectResourceTestModel(true)
+	model.QuickConnectID = types.StringValue(quickConnectResourceID)
+	model.Adopted = types.BoolValue(true)
+	model.DestroyAdopted = types.BoolValue(true)
+	state := quickConnectResourceState(t, model)
+	response := &resource.ReadResponse{State: state}
+	implementation.Read(context.Background(), resource.ReadRequest{State: state}, response)
+	if response.Diagnostics.HasError() || describeCalls != 1 {
+		t.Fatalf("expected one successful refresh, describes=%d diagnostics=%v", describeCalls, response.Diagnostics)
+	}
+	var refreshed quickConnectResourceModel
+	response.Diagnostics.Append(response.State.Get(context.Background(), &refreshed)...)
+	if response.Diagnostics.HasError() || !refreshed.Adopted.ValueBool() || !refreshed.DestroyAdopted.ValueBool() {
+		t.Fatalf("expected refresh to preserve adopted ownership opt-in, adopted=%s destroy_adopted=%s diagnostics=%v", refreshed.Adopted, refreshed.DestroyAdopted, response.Diagnostics)
+	}
+}
+
 func quickConnectResourceTestModel(adoptExisting bool) quickConnectResourceModel {
 	return quickConnectResourceModel{
 		InstanceID:     types.StringValue(quickConnectResourceInstanceID),
@@ -381,10 +433,11 @@ func quickConnectResourceTestModel(adoptExisting bool) quickConnectResourceModel
 			"phone_number":    types.StringNull(),
 			"contact_flow_id": types.StringValue(quickConnectResourceFlowID),
 		}),
-		Tags:          types.MapNull(types.StringType),
-		TagsAll:       types.MapUnknown(types.StringType),
-		AdoptExisting: types.BoolValue(adoptExisting),
-		Adopted:       types.BoolUnknown(),
+		Tags:           types.MapNull(types.StringType),
+		TagsAll:        types.MapUnknown(types.StringType),
+		AdoptExisting:  types.BoolValue(adoptExisting),
+		Adopted:        types.BoolUnknown(),
+		DestroyAdopted: types.BoolValue(false),
 	}
 }
 

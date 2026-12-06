@@ -85,6 +85,7 @@ type userResourceModel struct {
 	DirectoryUserID    types.String `tfsdk:"directory_user_id"`
 	AdoptExisting      types.Bool   `tfsdk:"adopt_existing"`
 	Adopted            types.Bool   `tfsdk:"adopted"`
+	DestroyAdopted     types.Bool   `tfsdk:"destroy_adopted"`
 	PasswordWO         types.String `tfsdk:"password_wo"`
 	Tags               types.Map    `tfsdk:"tags"`
 	TagsAll            types.Map    `tfsdk:"tags_all"`
@@ -120,7 +121,7 @@ func (r *userResource) Metadata(_ context.Context, req resource.MetadataRequest,
 
 func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = resourceschema.Schema{
-		MarkdownDescription: "Manages an Amazon Connect user by immutable user ID. `adopt_existing` is checked during apply; a plan cannot show whether the first apply will create or adopt. Adopted and imported users are retained on destroy. Username replacement with `create_before_destroy` is unsupported when adoption is enabled because the replacement can adopt the old user and then the old address can delete that same user. The legacy `phone_config` update API applies one after-contact-work timeout to all channels. Reconciliation fails before that mutation when remote channel-specific ACW or callback settings would be changed. This resource does not manage channel-specific user configuration.",
+		MarkdownDescription: "Manages an Amazon Connect user by immutable user ID. `adopt_existing` is checked during apply; a plan cannot show whether the first apply will create or adopt. Adopted and imported users are retained on destroy by default. Username replacement with `create_before_destroy` is unsupported when adoption is enabled because the replacement can adopt the old user and then the old address can delete that same user. The legacy `phone_config` update API applies one after-contact-work timeout to all channels. Reconciliation fails before that mutation when remote channel-specific ACW or callback settings would be changed. This resource does not manage channel-specific user configuration.",
 		Attributes: map[string]resourceschema.Attribute{
 			"instance_id": resourceschema.StringAttribute{
 				MarkdownDescription: "Amazon Connect instance identifier.",
@@ -155,12 +156,14 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				},
 			},
 			"routing_profile_id": resourceschema.StringAttribute{
-				MarkdownDescription: "Amazon Connect routing-profile identifier to assign to the user.",
-				Required:            true,
+				MarkdownDescription: "Amazon Connect routing-profile identifier. Required when creating a user. Omit it to read the current assignment without managing it.",
+				Optional:            true,
+				Computed:            true,
 			},
 			"security_profile_ids": resourceschema.SetAttribute{
-				MarkdownDescription: "Unique Amazon Connect security-profile identifiers assigned to the user. Amazon Connect permits between 1 and 10 profiles.",
-				Required:            true,
+				MarkdownDescription: "Unique Amazon Connect security-profile identifiers. Required when creating a user. Omit it to read the current assignments without managing them. Amazon Connect permits between 1 and 10 profiles.",
+				Optional:            true,
+				Computed:            true,
 				ElementType:         types.StringType,
 				Validators:          []validator.Set{userSecurityProfileIDsValidator{}},
 			},
@@ -197,9 +200,15 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				Default:             booldefault.StaticBool(false),
 			},
 			"adopted": resourceschema.BoolAttribute{
-				MarkdownDescription: "Whether this resource adopted or imported an existing user. Adopted and imported users are retained on destroy.",
+				MarkdownDescription: "Whether this resource adopted or imported an existing user.",
 				Computed:            true,
 				PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
+			"destroy_adopted": resourceschema.BoolAttribute{
+				MarkdownDescription: "Allow Terraform to delete an adopted or imported user during destroy or replacement. Defaults to false. Apply this setting before removing or replacing the resource so the provider can read it from state.",
+				Optional:            true,
+				Computed:            true,
+				Default:             booldefault.StaticBool(false),
 			},
 			"password_wo": resourceschema.StringAttribute{
 				MarkdownDescription: "Optional write-only password sent only in CreateUser requests. It is not stored in Terraform plan or state. Amazon Connect validates whether a password is allowed or required for the instance identity mode.",
@@ -207,7 +216,7 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				WriteOnly:           true,
 			},
 			"tags": resourceschema.MapAttribute{
-				MarkdownDescription: "Resource-specific tags. Resource tags override provider default tags; ignored and AWS system tags are not managed.",
+				MarkdownDescription: "Resource-specific tags override provider default tags. For adopted or imported users, omission preserves existing tags and skips provider defaults. Set an explicit map to manage tags, including provider defaults. Ignored and AWS system tags are preserved.",
 				Optional:            true,
 				ElementType:         types.StringType,
 			},
@@ -241,18 +250,27 @@ func (r *userResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRe
 	}
 	var planned userResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
+	if req.State.Raw.IsNull() && !planned.AdoptExisting.IsUnknown() && !planned.AdoptExisting.ValueBool() {
+		var routing types.String
+		var security types.Set
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("routing_profile_id"), &routing)...)
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("security_profile_ids"), &security)...)
+		resp.Diagnostics.Append(missingUserCreationProfiles(routing, security)...)
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	tags, tagsKnown, diagnostics := dataTableEffectiveTagsFromTerraform(planned.Tags, r.tagConfig)
-	resp.Diagnostics.Append(diagnostics...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if tagsKnown {
-		planned.TagsAll = dataTableStringMapValue(tags)
-	} else {
-		planned.TagsAll = types.MapUnknown(types.StringType)
+	if !preserveUserTags(planned.Tags, planned.AdoptExisting, planned.Adopted) {
+		tags, tagsKnown, diagnostics := dataTableEffectiveTagsFromTerraform(planned.Tags, r.tagConfig)
+		resp.Diagnostics.Append(diagnostics...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if tagsKnown {
+			planned.TagsAll = dataTableStringMapValue(tags)
+		} else {
+			planned.TagsAll = types.MapUnknown(types.StringType)
+		}
 	}
 	planned.PasswordWO = types.StringNull()
 	resp.Plan = req.Plan
@@ -267,22 +285,14 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
 		return
 	}
-	instanceID, username, routingProfileID, securityProfileIDs, diagnostics := userResourceRequiredFields(ctx, configured)
-	resp.Diagnostics.Append(diagnostics...)
+	instanceID, instanceDiagnostics := requiredStringValue(configured.InstanceID, path.Root("instance_id"))
+	username, usernameDiagnostics := requiredStringValue(configured.Username, path.Root("username"))
+	resp.Diagnostics.Append(instanceDiagnostics...)
+	resp.Diagnostics.Append(usernameDiagnostics...)
 	resp.Diagnostics.Append(validateUserOptionalConfig(configured.IdentityInfo, configured.PhoneConfig, configured.HierarchyGroupID, configured.DirectoryUserID)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	tags, tagsKnown, tagDiagnostics := dataTableEffectiveTagsFromTerraform(configured.Tags, r.tagConfig)
-	resp.Diagnostics.Append(tagDiagnostics...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if !tagsKnown {
-		resp.Diagnostics.AddAttributeError(path.Root("tags"), "Unknown Connect User Tags", "tags must be known before an Amazon Connect request can be sent")
-		return
-	}
-
 	if plan.AdoptExisting.IsNull() || plan.AdoptExisting.IsUnknown() {
 		resp.Diagnostics.AddAttributeError(path.Root("adopt_existing"), "Unknown Adoption Setting", "adopt_existing must be known before creating or adopting an Amazon Connect user")
 		return
@@ -294,11 +304,30 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 			return
 		}
 		if remote != nil {
+			var tags map[string]string
+			if !configured.Tags.IsNull() {
+				tags = userEffectiveTags(configured.Tags, r.tagConfig, &resp.Diagnostics)
+				if resp.Diagnostics.HasError() {
+					return
+				}
+			}
 			r.finishCreate(ctx, resp, configured, plan, remote, true, tags, username)
 			return
 		}
 	}
 
+	resp.Diagnostics.Append(missingUserCreationProfiles(configured.RoutingProfileID, configured.SecurityProfileIDs)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	routingProfileID, routingDiagnostics := requiredStringValue(configured.RoutingProfileID, path.Root("routing_profile_id"))
+	securityProfileIDs, securityDiagnostics := userSecurityProfileIDsFromTerraform(ctx, configured.SecurityProfileIDs)
+	resp.Diagnostics.Append(routingDiagnostics...)
+	resp.Diagnostics.Append(securityDiagnostics...)
+	tags := userEffectiveTags(configured.Tags, r.tagConfig, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	input, diagnostics := createConnectUserInput(configured, instanceID, username, routingProfileID, securityProfileIDs, tags)
 	resp.Diagnostics.Append(diagnostics...)
 	if resp.Diagnostics.HasError() {
@@ -325,6 +354,9 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 				return
 			}
 			if remote != nil {
+				if configured.Tags.IsNull() {
+					tags = nil
+				}
 				r.finishCreate(ctx, resp, configured, plan, remote, true, tags, username)
 				return
 			}
@@ -390,6 +422,7 @@ func (r *userResource) finishCreate(ctx context.Context, resp *resource.CreateRe
 	}
 	state.AdoptExisting = plan.AdoptExisting
 	state.Adopted = types.BoolValue(adopted)
+	state.DestroyAdopted = plan.DestroyAdopted
 	state = overlayUserResourceModel(state, plan, tags)
 	state.PasswordWO = types.StringNull()
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
@@ -440,6 +473,10 @@ func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	}
 	refreshed.AdoptExisting = state.AdoptExisting
 	refreshed.Adopted = state.Adopted
+	refreshed.DestroyAdopted = types.BoolValue(state.DestroyAdopted.ValueBool())
+	if preserveUserTags(state.Tags, state.AdoptExisting, state.Adopted) {
+		refreshed.Tags = state.Tags
+	}
 	refreshed.PasswordWO = types.StringNull()
 	resp.Diagnostics.Append(resp.State.Set(ctx, &refreshed)...)
 }
@@ -451,12 +488,16 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	var configuredPhoneConfig types.Object
 	var configuredHierarchyGroupID types.String
 	var configuredDirectoryUserID types.String
+	var configuredRoutingProfileID types.String
+	var configuredSecurityProfileIDs types.Set
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("identity_info"), &configuredIdentityInfo)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("phone_config"), &configuredPhoneConfig)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("hierarchy_group_id"), &configuredHierarchyGroupID)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("directory_user_id"), &configuredDirectoryUserID)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("routing_profile_id"), &configuredRoutingProfileID)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("security_profile_ids"), &configuredSecurityProfileIDs)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
 		return
 	}
@@ -490,16 +531,20 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		resp.Diagnostics.AddAttributeError(path.Root("directory_user_id"), "Directory User ID Cannot Be Updated", "the planned directory_user_id differs from the remote user, and Amazon Connect has no update operation for this field; no remote mutations were sent")
 		return
 	}
-	tags, tagsKnown, tagDiagnostics := dataTableEffectiveTagsFromTerraform(planned.Tags, r.tagConfig)
-	resp.Diagnostics.Append(tagDiagnostics...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	if !tagsKnown {
-		resp.Diagnostics.AddAttributeError(path.Root("tags"), "Unknown Connect User Tags", "tags must be known before an Amazon Connect request can be sent")
-		return
+	var tags map[string]string
+	if !preserveUserTags(planned.Tags, planned.AdoptExisting, prior.Adopted) {
+		tags = userEffectiveTags(planned.Tags, r.tagConfig, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 	reconcilePlan := planned
+	if configuredRoutingProfileID.IsNull() {
+		reconcilePlan.RoutingProfileID = types.StringNull()
+	}
+	if configuredSecurityProfileIDs.IsNull() {
+		reconcilePlan.SecurityProfileIDs = types.SetNull(types.StringType)
+	}
 	if configuredIdentityInfo.IsNull() {
 		reconcilePlan.IdentityInfo = types.ObjectNull(userIdentityInfoAttributeTypes)
 	} else {
@@ -529,6 +574,7 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 	state.AdoptExisting = planned.AdoptExisting
 	state.Adopted = prior.Adopted
+	state.DestroyAdopted = planned.DestroyAdopted
 	state = overlayUserResourceModel(state, planned, tags)
 	state.PasswordWO = types.StringNull()
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
@@ -625,7 +671,11 @@ func overlayUserResourceModel(state, desired userResourceModel, tags map[string]
 	if !desired.Tags.IsUnknown() {
 		state.Tags = desired.Tags
 	}
-	state.TagsAll = dataTableStringMapValue(tags)
+	if !desired.TagsAll.IsUnknown() {
+		state.TagsAll = desired.TagsAll
+	} else if tags != nil {
+		state.TagsAll = dataTableStringMapValue(tags)
+	}
 	return state
 }
 
@@ -663,7 +713,7 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		resp.Diagnostics.AddAttributeError(path.Root("adopted"), "Unknown Connect User Ownership", "Delete requires a known adopted value; no AWS delete request was sent and Terraform state was retained")
 		return
 	}
-	if state.Adopted.ValueBool() {
+	if state.Adopted.ValueBool() && !state.DestroyAdopted.ValueBool() {
 		return
 	}
 	if !r.requireClient(&resp.Diagnostics) {
@@ -805,12 +855,21 @@ func (r *userResource) reconcileUser(ctx context.Context, instanceID, userID str
 	if desired.Username.IsNull() || desired.Username.IsUnknown() || desired.Username.ValueString() == "" || aws.ToString(remote.Username) != desired.Username.ValueString() {
 		return fmt.Errorf("the remote username differs from the configured immutable username")
 	}
-	if desired.RoutingProfileID.IsNull() || desired.RoutingProfileID.IsUnknown() {
-		return fmt.Errorf("routing_profile_id must be known before reconciliation")
+	var routingProfileID string
+	if !desired.RoutingProfileID.IsNull() {
+		value, diagnostics := requiredStringValue(desired.RoutingProfileID, path.Root("routing_profile_id"))
+		if diagnostics.HasError() {
+			return fmt.Errorf("routing_profile_id is invalid: %s", diagnostics[0].Detail())
+		}
+		routingProfileID = value
 	}
-	securityProfileIDs, diagnostics := userSecurityProfileIDsFromTerraform(ctx, desired.SecurityProfileIDs)
-	if diagnostics.HasError() {
-		return fmt.Errorf("security_profile_ids are invalid: %s", diagnostics[0].Detail())
+	var securityProfileIDs []string
+	if !desired.SecurityProfileIDs.IsNull() {
+		values, diagnostics := userSecurityProfileIDsFromTerraform(ctx, desired.SecurityProfileIDs)
+		if diagnostics.HasError() {
+			return fmt.Errorf("security_profile_ids are invalid: %s", diagnostics[0].Detail())
+		}
+		securityProfileIDs = values
 	}
 	identity, manageIdentity := desiredUserIdentity(desired.IdentityInfo, remote.IdentityInfo)
 	phone, managePhone, err := desiredUserPhoneConfig(desired.PhoneConfig, remote.PhoneConfig)
@@ -828,16 +887,16 @@ func (r *userResource) reconcileUser(ctx context.Context, instanceID, userID str
 	if manageHierarchy && desired.HierarchyGroupID.ValueString() != "" {
 		desiredHierarchy = aws.String(desired.HierarchyGroupID.ValueString())
 	}
-	if tagChangesNeeded(remote.Tags, tags, r.tagConfig) && aws.ToString(remote.Arn) == "" {
+	if tags != nil && tagChangesNeeded(remote.Tags, tags, r.tagConfig) && aws.ToString(remote.Arn) == "" {
 		return fmt.Errorf("cannot reconcile tags because Amazon Connect returned no user ARN")
 	}
 
-	if remote.RoutingProfileId == nil || aws.ToString(remote.RoutingProfileId) != desired.RoutingProfileID.ValueString() {
-		if _, err := r.client.UpdateUserRoutingProfile(ctx, &awsconnect.UpdateUserRoutingProfileInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), RoutingProfileId: aws.String(desired.RoutingProfileID.ValueString())}); err != nil {
+	if routingProfileID != "" && aws.ToString(remote.RoutingProfileId) != routingProfileID {
+		if _, err := r.client.UpdateUserRoutingProfile(ctx, &awsconnect.UpdateUserRoutingProfileInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), RoutingProfileId: aws.String(routingProfileID)}); err != nil {
 			return fmt.Errorf("could not update routing profile: %w", err)
 		}
 	}
-	if !equalUserStrings(remote.SecurityProfileIds, securityProfileIDs) {
+	if securityProfileIDs != nil && !equalUserStrings(remote.SecurityProfileIds, securityProfileIDs) {
 		if _, err := r.client.UpdateUserSecurityProfiles(ctx, &awsconnect.UpdateUserSecurityProfilesInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), SecurityProfileIds: securityProfileIDs}); err != nil {
 			return fmt.Errorf("could not update security profiles: %w", err)
 		}
@@ -859,8 +918,10 @@ func (r *userResource) reconcileUser(ctx context.Context, instanceID, userID str
 			}
 		}
 	}
-	if err := reconcileDataTableTags(ctx, r.client, aws.ToString(remote.Arn), remote.Tags, tags, r.tagConfig); err != nil {
-		return fmt.Errorf("could not reconcile tags: %w", err)
+	if tags != nil {
+		if err := reconcileDataTableTags(ctx, r.client, aws.ToString(remote.Arn), remote.Tags, tags, r.tagConfig); err != nil {
+			return fmt.Errorf("could not reconcile tags: %w", err)
+		}
 	}
 	return nil
 }
@@ -878,17 +939,28 @@ func userResourceIdentity(model userResourceModel) (string, string, diag.Diagnos
 	return instanceID, userID, diagnostics
 }
 
-func userResourceRequiredFields(ctx context.Context, model userResourceModel) (string, string, string, []string, diag.Diagnostics) {
+func missingUserCreationProfiles(routing types.String, security types.Set) diag.Diagnostics {
 	var diagnostics diag.Diagnostics
-	instanceID, instanceDiagnostics := requiredStringValue(model.InstanceID, path.Root("instance_id"))
-	username, usernameDiagnostics := requiredStringValue(model.Username, path.Root("username"))
-	routingProfileID, routingDiagnostics := requiredStringValue(model.RoutingProfileID, path.Root("routing_profile_id"))
-	securityProfileIDs, securityDiagnostics := userSecurityProfileIDsFromTerraform(ctx, model.SecurityProfileIDs)
-	diagnostics.Append(instanceDiagnostics...)
-	diagnostics.Append(usernameDiagnostics...)
-	diagnostics.Append(routingDiagnostics...)
-	diagnostics.Append(securityDiagnostics...)
-	return instanceID, username, routingProfileID, securityProfileIDs, diagnostics
+	if routing.IsNull() {
+		diagnostics.AddAttributeError(path.Root("routing_profile_id"), "Missing Connect User Routing Profile", "Set routing_profile_id to create an Amazon Connect user. It can be omitted when adopting an existing user.")
+	}
+	if security.IsNull() {
+		diagnostics.AddAttributeError(path.Root("security_profile_ids"), "Missing Connect User Security Profiles", "Set security_profile_ids to create an Amazon Connect user. It can be omitted when adopting an existing user.")
+	}
+	return diagnostics
+}
+
+func preserveUserTags(configured types.Map, adoptExisting, adopted types.Bool) bool {
+	return configured.IsNull() && (adopted.ValueBool() || adopted.IsUnknown() && (adoptExisting.IsUnknown() || adoptExisting.ValueBool()))
+}
+
+func userEffectiveTags(value types.Map, config conns.TagConfig, diagnostics *diag.Diagnostics) map[string]string {
+	tags, known, tagDiagnostics := dataTableEffectiveTagsFromTerraform(value, config)
+	diagnostics.Append(tagDiagnostics...)
+	if !known {
+		diagnostics.AddAttributeError(path.Root("tags"), "Unknown Connect User Tags", "tags must be known before an Amazon Connect request can be sent")
+	}
+	return tags
 }
 
 func userSecurityProfileIDsFromTerraform(ctx context.Context, value types.Set) ([]string, diag.Diagnostics) {

@@ -59,6 +59,7 @@ type quickConnectResourceModel struct {
 	TagsAll        types.Map    `tfsdk:"tags_all"`
 	AdoptExisting  types.Bool   `tfsdk:"adopt_existing"`
 	Adopted        types.Bool   `tfsdk:"adopted"`
+	DestroyAdopted types.Bool   `tfsdk:"destroy_adopted"`
 }
 
 type quickConnectConfigModel struct {
@@ -174,9 +175,15 @@ func (r *quickConnectResource) Schema(_ context.Context, _ resource.SchemaReques
 				Default:             booldefault.StaticBool(false),
 			},
 			"adopted": schema.BoolAttribute{
-				MarkdownDescription: "Whether this resource adopted or imported the remote quick connect. Adopted quick connects are retained when this Terraform resource is destroyed.",
+				MarkdownDescription: "Whether this resource adopted or imported the remote quick connect.",
 				Computed:            true,
 				PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
+			"destroy_adopted": schema.BoolAttribute{
+				MarkdownDescription: "Allow Terraform to delete an adopted or imported quick connect during destroy or replacement. Defaults to false. Apply this setting before removing or replacing the resource so the provider can read it from state.",
+				Optional:            true,
+				Computed:            true,
+				Default:             booldefault.StaticBool(false),
 			},
 		},
 	}
@@ -349,6 +356,7 @@ func (r *quickConnectResource) Read(ctx context.Context, req resource.ReadReques
 	}
 	refreshed.AdoptExisting = quickConnectAdoptExistingState(state.AdoptExisting)
 	refreshed.Adopted = state.Adopted
+	refreshed.DestroyAdopted = types.BoolValue(state.DestroyAdopted.ValueBool())
 	refreshed.Tags = dataTableTagsForRead(state.Tags, mapStringValues(refreshed.TagsAll), r.tagConfig)
 	refreshed.TagsAll = dataTableStringMapValue(filterDataTableTags(mapStringValues(refreshed.TagsAll), r.tagConfig))
 	resp.Diagnostics.Append(resp.State.Set(ctx, &refreshed)...)
@@ -420,7 +428,7 @@ func (r *quickConnectResource) Delete(ctx context.Context, req resource.DeleteRe
 		resp.Diagnostics.AddAttributeError(path.Root("adopted"), "Unknown Quick Connect Ownership", "The provider cannot determine whether this quick connect is adopted; refusing to delete it.")
 		return
 	}
-	if state.Adopted.ValueBool() {
+	if state.Adopted.ValueBool() && !state.DestroyAdopted.ValueBool() {
 		return
 	}
 

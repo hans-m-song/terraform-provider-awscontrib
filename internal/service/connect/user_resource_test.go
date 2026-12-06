@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/conns"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -23,6 +24,7 @@ const (
 	userResourceTestUserID           = "00000000-0000-0000-0000-000000000011"
 	userResourceTestRoutingProfileID = "00000000-0000-0000-0000-000000000012"
 	userResourceTestSecurityProfile  = "00000000-0000-0000-0000-000000000013"
+	userResourceTestSecurityProfile2 = "00000000-0000-0000-0000-000000000014"
 	userResourceTestUsername         = "terraform-user"
 	userResourceTestPasswordMarker   = "synthetic-test-value-not-a-credential"
 )
@@ -54,7 +56,7 @@ func (f *fakeUserResourceClient) DescribeUser(ctx context.Context, input *awscon
 	if f.describeUser != nil {
 		return f.describeUser(ctx, input)
 	}
-	return &awsconnect.DescribeUserOutput{User: userResourceTestRemoteUser(userResourceTestUserID, userResourceTestUsername)}, nil
+	return &awsconnect.DescribeUserOutput{User: userResourceTestRemoteUser()}, nil
 }
 
 func (f *fakeUserResourceClient) ListUsers(ctx context.Context, input *awsconnect.ListUsersInput, _ ...func(*awsconnect.Options)) (*awsconnect.ListUsersOutput, error) {
@@ -114,7 +116,7 @@ func TestUserResourceCreateAdoptsExactMatchFromLaterPage(t *testing.T) {
 	planned := userResourceTestPlan(configured)
 
 	var tokens []types.String
-	remote := userResourceTestRemoteUser(userResourceTestUserID, userResourceTestUsername)
+	remote := userResourceTestRemoteUser()
 	client := &fakeUserResourceClient{
 		listUsers: func(_ context.Context, input *awsconnect.ListUsersInput) (*awsconnect.ListUsersOutput, error) {
 			if aws.ToString(input.InstanceId) != userResourceTestInstanceID || aws.ToInt32(input.MaxResults) != userMaxUsersPerPage {
@@ -165,6 +167,60 @@ func TestUserResourceCreateAdoptsExactMatchFromLaterPage(t *testing.T) {
 	}
 }
 
+func TestUserResourceCreateAdoptsWithoutManagingOmittedProfilesOrTags(t *testing.T) {
+	configured := userResourceTestModel(true)
+	configured.RoutingProfileID = types.StringNull()
+	configured.SecurityProfileIDs = types.SetNull(types.StringType)
+	configured.PhoneConfig = types.ObjectNull(userPhoneConfigAttributeTypes)
+	planned := userResourceTestPlan(configured)
+	planned.RoutingProfileID = types.StringUnknown()
+	planned.SecurityProfileIDs = types.SetUnknown(types.StringType)
+
+	remote := userResourceTestRemoteUser()
+	remote.SecurityProfileIds = []string{userResourceTestSecurityProfile, userResourceTestSecurityProfile2}
+	remote.Tags = map[string]string{"team": "remote-team", "owner": "existing-owner"}
+	client := &fakeUserResourceClient{
+		listUsers: func(_ context.Context, input *awsconnect.ListUsersInput) (*awsconnect.ListUsersOutput, error) {
+			if aws.ToString(input.InstanceId) != userResourceTestInstanceID || input.NextToken != nil {
+				t.Fatalf("unexpected adoption lookup: %#v", input)
+			}
+			return &awsconnect.ListUsersOutput{UserSummaryList: []connecttypes.UserSummary{{Id: aws.String(userResourceTestUserID), Username: aws.String(userResourceTestUsername)}}}, nil
+		},
+		describeUser: func(_ context.Context, input *awsconnect.DescribeUserInput) (*awsconnect.DescribeUserOutput, error) {
+			if aws.ToString(input.InstanceId) != userResourceTestInstanceID || aws.ToString(input.UserId) != userResourceTestUserID {
+				t.Fatalf("adoption must use the instance-scoped user identity: %#v", input)
+			}
+			return &awsconnect.DescribeUserOutput{User: remote}, nil
+		},
+	}
+	implementation := &userResource{
+		client: client,
+		tagConfig: conns.TagConfig{
+			DefaultTags: map[string]string{"team": "provider-default"},
+		},
+	}
+	response := &resource.CreateResponse{State: userResourceTestEmptyState(t)}
+	implementation.Create(context.Background(), resource.CreateRequest{Config: userResourceTestConfig(t, configured), Plan: userResourceTestPlanValue(t, planned)}, response)
+	if response.Diagnostics.HasError() {
+		t.Fatalf("unexpected adoption diagnostics with omitted profiles: %v", response.Diagnostics)
+	}
+	if client.createCalls != 0 || client.listCalls != 1 || client.describeCalls != 2 || client.updateCalls != 0 || client.tagCalls != 0 {
+		t.Fatalf("omitted settings must remain unmanaged: create=%d list=%d describe=%d updates=%d tag mutations=%d", client.createCalls, client.listCalls, client.describeCalls, client.updateCalls, client.tagCalls)
+	}
+
+	var state userResourceModel
+	response.Diagnostics.Append(response.State.Get(context.Background(), &state)...)
+	var securityProfileIDs []string
+	response.Diagnostics.Append(state.SecurityProfileIDs.ElementsAs(context.Background(), &securityProfileIDs, false)...)
+	wantProfiles := []string{userResourceTestSecurityProfile, userResourceTestSecurityProfile2}
+	if response.Diagnostics.HasError() || state.UserID.ValueString() != userResourceTestUserID || state.RoutingProfileID.ValueString() != userResourceTestRoutingProfileID || !reflect.DeepEqual(securityProfileIDs, wantProfiles) {
+		t.Fatalf("expected remote profiles in adopted state, route=%s profiles=%v diagnostics=%v", state.RoutingProfileID, securityProfileIDs, response.Diagnostics)
+	}
+	if !state.Tags.IsNull() || !reflect.DeepEqual(mapStringValues(state.TagsAll), remote.Tags) {
+		t.Fatalf("expected omitted tags to remain unmanaged while tags_all reflects remote tags: tags=%v tags_all=%v", state.Tags, mapStringValues(state.TagsAll))
+	}
+}
+
 func TestUserResourceCreateSendsWriteOnlyPasswordAndDoesNotStoreIt(t *testing.T) {
 	configured := userResourceTestModel(false)
 	configured.PasswordWO = types.StringValue(userResourceTestPasswordMarker)
@@ -208,7 +264,7 @@ func TestUserResourceCreateSendsWriteOnlyPasswordAndDoesNotStoreIt(t *testing.T)
 func TestUserResourceCreateRecoversDuplicateWithExactUser(t *testing.T) {
 	configured := userResourceTestModel(true)
 	planned := userResourceTestPlan(configured)
-	remote := userResourceTestRemoteUser(userResourceTestUserID, userResourceTestUsername)
+	remote := userResourceTestRemoteUser()
 	listCall := 0
 	client := &fakeUserResourceClient{
 		createUser: func(context.Context, *awsconnect.CreateUserInput) (*awsconnect.CreateUserOutput, error) {
@@ -281,6 +337,38 @@ func TestUserResourceCreateReportsLookupAndCreateFailures(t *testing.T) {
 	})
 }
 
+func TestUserResourceCreateReportsMissingProfilesAfterAdoptionMiss(t *testing.T) {
+	configured := userResourceTestModel(true)
+	configured.RoutingProfileID = types.StringNull()
+	configured.SecurityProfileIDs = types.SetNull(types.StringType)
+	configured.PhoneConfig = types.ObjectNull(userPhoneConfigAttributeTypes)
+	planned := userResourceTestPlan(configured)
+	planned.RoutingProfileID = types.StringUnknown()
+	planned.SecurityProfileIDs = types.SetUnknown(types.StringType)
+	client := &fakeUserResourceClient{
+		listUsers: func(_ context.Context, input *awsconnect.ListUsersInput) (*awsconnect.ListUsersOutput, error) {
+			if aws.ToString(input.InstanceId) != userResourceTestInstanceID {
+				t.Fatalf("unexpected instance ID in adoption lookup: %#v", input)
+			}
+			return &awsconnect.ListUsersOutput{}, nil
+		},
+	}
+	response := &resource.CreateResponse{State: userResourceTestEmptyState(t)}
+	(&userResource{client: client}).Create(context.Background(), resource.CreateRequest{Config: userResourceTestConfig(t, configured), Plan: userResourceTestPlanValue(t, planned)}, response)
+	if !response.Diagnostics.HasError() {
+		t.Fatal("expected missing user profile diagnostics after an adoption miss")
+	}
+	diagnosticText := fmt.Sprint(response.Diagnostics)
+	for _, want := range []string{"Missing Connect User Routing Profile", "Missing Connect User Security Profiles"} {
+		if !strings.Contains(diagnosticText, want) {
+			t.Errorf("expected %q diagnostic after adoption miss, got %v", want, response.Diagnostics)
+		}
+	}
+	if client.listCalls != 1 || client.createCalls != 0 {
+		t.Fatalf("expected one lookup and no creation without profiles, list=%d create=%d", client.listCalls, client.createCalls)
+	}
+}
+
 func TestUserResourceImportRetainsRemoteUserOnDelete(t *testing.T) {
 	client := &fakeUserResourceClient{}
 	implementation := &userResource{client: client}
@@ -307,6 +395,40 @@ func TestUserResourceImportRetainsRemoteUserOnDelete(t *testing.T) {
 	}
 }
 
+func TestUserResourceDeleteUsesSavedDestroyAdoptedValue(t *testing.T) {
+	tests := []struct {
+		name           string
+		destroyAdopted types.Bool
+		wantDeletes    int
+	}{
+		{name: "saved opt-in", destroyAdopted: types.BoolValue(true), wantDeletes: 1},
+		{name: "saved false restores retention", destroyAdopted: types.BoolValue(false)},
+		{name: "legacy state defaults to retention", destroyAdopted: types.BoolNull()},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			state := userResourceTestModel(false)
+			state.UserID = types.StringValue(userResourceTestUserID)
+			state.Adopted = types.BoolValue(true)
+			state.DestroyAdopted = test.destroyAdopted
+			client := &fakeUserResourceClient{
+				deleteUser: func(_ context.Context, input *awsconnect.DeleteUserInput) (*awsconnect.DeleteUserOutput, error) {
+					if aws.ToString(input.InstanceId) != userResourceTestInstanceID || aws.ToString(input.UserId) != userResourceTestUserID {
+						t.Fatalf("unexpected DeleteUser identity: %#v", input)
+					}
+					return &awsconnect.DeleteUserOutput{}, nil
+				},
+			}
+			requestState := userResourceTestState(t, state)
+			response := &resource.DeleteResponse{State: requestState}
+			(&userResource{client: client}).Delete(context.Background(), resource.DeleteRequest{State: requestState}, response)
+			if response.Diagnostics.HasError() || client.deleteCalls != test.wantDeletes {
+				t.Fatalf("unexpected destroy result: calls=%d want=%d diagnostics=%v", client.deleteCalls, test.wantDeletes, response.Diagnostics)
+			}
+		})
+	}
+}
+
 func userResourceTestModel(adoptExisting bool) userResourceModel {
 	return userResourceModel{
 		InstanceID:         types.StringValue(userResourceTestInstanceID),
@@ -327,6 +449,7 @@ func userResourceTestModel(adoptExisting bool) userResourceModel {
 		DirectoryUserID:  types.StringNull(),
 		AdoptExisting:    types.BoolValue(adoptExisting),
 		Adopted:          types.BoolNull(),
+		DestroyAdopted:   types.BoolValue(false),
 		PasswordWO:       types.StringNull(),
 		Tags:             types.MapNull(types.StringType),
 		TagsAll:          types.MapNull(types.StringType),
@@ -343,11 +466,11 @@ func userResourceTestPlan(configured userResourceModel) userResourceModel {
 	return planned
 }
 
-func userResourceTestRemoteUser(userID, username string) *connecttypes.User {
+func userResourceTestRemoteUser() *connecttypes.User {
 	return &connecttypes.User{
-		Id:                 aws.String(userID),
+		Id:                 aws.String(userResourceTestUserID),
 		Arn:                aws.String("arn:aws:connect:region:account:user/instance/user"),
-		Username:           aws.String(username),
+		Username:           aws.String(userResourceTestUsername),
 		RoutingProfileId:   aws.String(userResourceTestRoutingProfileID),
 		SecurityProfileIds: []string{userResourceTestSecurityProfile},
 		PhoneConfig:        &connecttypes.UserPhoneConfig{PhoneType: connecttypes.PhoneTypeSoftPhone},
@@ -398,6 +521,7 @@ func userResourceTestEmptyState(t *testing.T) tfsdk.State {
 		DirectoryUserID:    types.StringNull(),
 		AdoptExisting:      types.BoolNull(),
 		Adopted:            types.BoolNull(),
+		DestroyAdopted:     types.BoolNull(),
 		PasswordWO:         types.StringNull(),
 		Tags:               types.MapNull(types.StringType),
 		TagsAll:            types.MapNull(types.StringType),

@@ -1,5 +1,10 @@
 ## Unreleased
 
+## 0.4.12 (2026-12-06)
+
+- With `adopt_existing = true`, accept only the instance ID and username for an existing Connect user and preserve omitted profiles and tags.
+- Add `destroy_adopted` for opt-in deletion of adopted or imported Connect users and quick connects.
+
 ## 0.4.11 (2026-12-03)
 
 - Add `awscontrib_connect_user` and `awscontrib_connect_quick_connect` with opt-in adoption of existing objects and retention of adopted or imported objects on destroy.
