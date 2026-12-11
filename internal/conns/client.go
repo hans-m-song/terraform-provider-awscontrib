@@ -8,6 +8,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/directoryservicedata"
 )
 
+const directoryServiceDataMinRetryAttempts = 6
+
 type Client struct {
 	awsConfig aws.Config
 	TagConfig TagConfig
@@ -36,7 +38,14 @@ func (c *Client) Connect() *awsconnect.Client {
 
 func (c *Client) DirectoryServiceData() *directoryservicedata.Client {
 	c.directoryServiceDataOnce.Do(func() {
-		c.directoryServiceDataClient = directoryservicedata.NewFromConfig(c.awsConfig)
+		scheduler := newDirectoryServiceDataScheduler()
+		c.directoryServiceDataClient = directoryservicedata.NewFromConfig(c.awsConfig, func(options *directoryservicedata.Options) {
+			// The SDK treats a zero maximum as unlimited; preserve that retryer.
+			if retryerMaxAttempts := options.Retryer.MaxAttempts(); retryerMaxAttempts > 0 {
+				options.RetryMaxAttempts = max(options.RetryMaxAttempts, retryerMaxAttempts, directoryServiceDataMinRetryAttempts)
+			}
+			options.APIOptions = append(options.APIOptions, directoryServiceDataSchedulingAPIOption(scheduler))
+		})
 	})
 
 	return c.directoryServiceDataClient

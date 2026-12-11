@@ -47,8 +47,9 @@ func (*groupMemberResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages one direct membership in an AWS Managed Microsoft AD group in its primary AWS Region. Import existing grants to adopt them. Each grant should have one Terraform owner.\n\n" +
-			"Refresh checks the stored group and member security identifiers (SIDs). When a grant disappears, refresh verifies the principal before planning to restore access. If verification fails, for example for a computer that cannot be described independently, inspect the principal before reconciling state. After refresh confirms removal and drops the grant from state, a later apply resolves the configured names again. A saved creation plan therefore grants the principals that own those names at apply time. AWS also addresses removal by name, so a replacement between the final SID check and the removal can affect the new object.\n\n" +
-			"The resource uses `ds-data:DescribeGroup`, `ds-data:ListGroupMembers`, `ds-data:AddGroupMember`, and `ds-data:RemoveGroupMember`. Verifying a principal after membership drift also uses `ds-data:DescribeUser`.",
+			"Before adding a grant, the provider looks up the intended user or group. Once AWS acknowledges the grant, the provider records the known security identifiers (SIDs), then checks the direct membership against them. For a principal that cannot be described independently, such as a computer, the provider obtains the member SID from the membership list. If that confirmation fails, verify the direct grant in AD before removing its incomplete state entry and importing the grant.\n\n" +
+			"Refresh checks the stored group and member security identifiers (SIDs). When a grant disappears, refresh verifies the principal before planning to restore access. If verification fails, inspect the principal before reconciling state. After refresh confirms removal and drops the grant from state, a later apply resolves the configured names again. A saved creation plan therefore grants the principals that own those names at apply time. AWS also addresses removal by name, so a replacement between the final SID check and the removal can affect the new object.\n\n" +
+			"The resource uses `ds-data:DescribeGroup`, `ds-data:ListGroupMembers`, `ds-data:AddGroupMember`, and `ds-data:RemoveGroupMember`. Principal lookup during creation and after membership drift also uses `ds-data:DescribeUser`.",
 		Attributes: map[string]schema.Attribute{
 			"directory_id": schema.StringAttribute{Required: true, MarkdownDescription: "AWS Managed Microsoft AD directory ID.", PlanModifiers: replace},
 			"group_name":   schema.StringAttribute{Required: true, MarkdownDescription: "SAM account name of the group in the managed directory.", PlanModifiers: replace},
@@ -91,6 +92,11 @@ func (r *groupMemberResource) Create(ctx context.Context, req resource.CreateReq
 		resp.Diagnostics.AddError("Group membership already exists", "Import this direct membership to adopt it.")
 		return
 	}
+	memberSID, err := resolveMemberSID(ctx, r.client, m.DirectoryID.ValueString(), m.MemberName.ValueString(), m.MemberRealm.ValueStringPointer())
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot resolve group member", fmt.Sprintf("Cannot resolve member %q: %s", m.MemberName.ValueString(), err))
+		return
+	}
 	_, err = r.client.AddGroupMember(ctx, &ds.AddGroupMemberInput{
 		DirectoryId: m.DirectoryID.ValueStringPointer(),
 		GroupName:   m.GroupName.ValueStringPointer(),
@@ -103,7 +109,11 @@ func (r *groupMemberResource) Create(ctx context.Context, req resource.CreateReq
 	}
 	// Preserve the known identity if AWS accepted the write but confirmation fails.
 	m.GroupSID = types.StringValue(group)
-	m.MemberSID = types.StringNull()
+	if memberSID == "" {
+		m.MemberSID = types.StringNull()
+	} else {
+		m.MemberSID = types.StringValue(memberSID)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -201,6 +211,9 @@ func (r *groupMemberResource) confirm(ctx context.Context, m membership, added b
 			return "", errors.New("group identity changed during write confirmation")
 		}
 		if added && member != "" {
+			if expectedSID := m.MemberSID.ValueString(); expectedSID != "" && member != expectedSID {
+				return "", errors.New("member identity changed during write confirmation")
+			}
 			return member, nil
 		}
 		if !added && member != m.MemberSID.ValueString() {

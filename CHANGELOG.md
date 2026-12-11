@@ -1,5 +1,10 @@
 ## Unreleased
 
+## 0.4.13 (2026-12-11)
+
+- Pace Directory Service Data reads and writes per directory and allow at least six total SDK attempts for retryable requests. Higher configured limits still apply.
+- Preserve known group and member SIDs when AWS acknowledges a membership grant and the confirmation read fails.
+
 ## 0.4.12 (2026-12-06)
 
 - With `adopt_existing = true`, accept only the instance ID and username for an existing Connect user and preserve omitted profiles and tags.

@@ -4,17 +4,20 @@ page_title: "awscontrib_directoryservicedata_group_member Resource - awscontrib"
 subcategory: ""
 description: |-
   Manages one direct membership in an AWS Managed Microsoft AD group in its primary AWS Region. Import existing grants to adopt them. Each grant should have one Terraform owner.
-  Refresh checks the stored group and member security identifiers (SIDs). When a grant disappears, refresh verifies the principal before planning to restore access. If verification fails, for example for a computer that cannot be described independently, inspect the principal before reconciling state. After refresh confirms removal and drops the grant from state, a later apply resolves the configured names again. A saved creation plan therefore grants the principals that own those names at apply time. AWS also addresses removal by name, so a replacement between the final SID check and the removal can affect the new object.
-  The resource uses ds-data:DescribeGroup, ds-data:ListGroupMembers, ds-data:AddGroupMember, and ds-data:RemoveGroupMember. Verifying a principal after membership drift also uses ds-data:DescribeUser.
+  Before adding a grant, the provider looks up the intended user or group. Once AWS acknowledges the grant, the provider records the known security identifiers (SIDs), then checks the direct membership against them. For a principal that cannot be described independently, such as a computer, the provider obtains the member SID from the membership list. If that confirmation fails, verify the direct grant in AD before removing its incomplete state entry and importing the grant.
+  Refresh checks the stored group and member security identifiers (SIDs). When a grant disappears, refresh verifies the principal before planning to restore access. If verification fails, inspect the principal before reconciling state. After refresh confirms removal and drops the grant from state, a later apply resolves the configured names again. A saved creation plan therefore grants the principals that own those names at apply time. AWS also addresses removal by name, so a replacement between the final SID check and the removal can affect the new object.
+  The resource uses ds-data:DescribeGroup, ds-data:ListGroupMembers, ds-data:AddGroupMember, and ds-data:RemoveGroupMember. Principal lookup during creation and after membership drift also uses ds-data:DescribeUser.
 ---
 
 # awscontrib_directoryservicedata_group_member (Resource)
 
 Manages one direct membership in an AWS Managed Microsoft AD group in its primary AWS Region. Import existing grants to adopt them. Each grant should have one Terraform owner.
 
-Refresh checks the stored group and member security identifiers (SIDs). When a grant disappears, refresh verifies the principal before planning to restore access. If verification fails, for example for a computer that cannot be described independently, inspect the principal before reconciling state. After refresh confirms removal and drops the grant from state, a later apply resolves the configured names again. A saved creation plan therefore grants the principals that own those names at apply time. AWS also addresses removal by name, so a replacement between the final SID check and the removal can affect the new object.
+Before adding a grant, the provider looks up the intended user or group. Once AWS acknowledges the grant, the provider records the known security identifiers (SIDs), then checks the direct membership against them. For a principal that cannot be described independently, such as a computer, the provider obtains the member SID from the membership list. If that confirmation fails, verify the direct grant in AD before removing its incomplete state entry and importing the grant.
 
-The resource uses `ds-data:DescribeGroup`, `ds-data:ListGroupMembers`, `ds-data:AddGroupMember`, and `ds-data:RemoveGroupMember`. Verifying a principal after membership drift also uses `ds-data:DescribeUser`.
+Refresh checks the stored group and member security identifiers (SIDs). When a grant disappears, refresh verifies the principal before planning to restore access. If verification fails, inspect the principal before reconciling state. After refresh confirms removal and drops the grant from state, a later apply resolves the configured names again. A saved creation plan therefore grants the principals that own those names at apply time. AWS also addresses removal by name, so a replacement between the final SID check and the removal can affect the new object.
+
+The resource uses `ds-data:DescribeGroup`, `ds-data:ListGroupMembers`, `ds-data:AddGroupMember`, and `ds-data:RemoveGroupMember`. Principal lookup during creation and after membership drift also uses `ds-data:DescribeUser`.
 
 ## Example Usage
 

@@ -27,25 +27,37 @@ const (
 )
 
 type groupMemberLifecycleClient struct {
-	directoryID      string
-	groupName        string
-	groupSID         string
-	groupRealm       *string
-	members          []dstypes.Member
-	principalSIDs    map[string]string
-	describeGroupErr error
-	listMembersErr   error
-	describeUserErr  error
-	addCalls         []*ds.AddGroupMemberInput
-	removeCalls      []*ds.RemoveGroupMemberInput
+	directoryID                 string
+	groupName                   string
+	groupSID                    string
+	groupRealm                  *string
+	members                     []dstypes.Member
+	principalSIDs               map[string]string
+	describeGroupErr            error
+	listMembersErr              error
+	confirmationErr             error
+	describeUserErr             error
+	unsupportedName             string
+	addSIDOverride              string
+	describeUserCalls           int
+	describePrincipalGroupCalls int
+	addCalls                    []*ds.AddGroupMemberInput
+	removeCalls                 []*ds.RemoveGroupMemberInput
 }
 
 func (f *groupMemberLifecycleClient) DescribeGroup(_ context.Context, input *ds.DescribeGroupInput, _ ...func(*ds.Options)) (*ds.DescribeGroupOutput, error) {
 	if f.describeGroupErr != nil {
 		return nil, f.describeGroupErr
 	}
-	if aws.ToString(input.DirectoryId) != f.directoryID || !strings.EqualFold(aws.ToString(input.SAMAccountName), f.groupName) {
+	if aws.ToString(input.DirectoryId) != f.directoryID {
 		return nil, errors.New("unexpected DescribeGroup request")
+	}
+	if !strings.EqualFold(aws.ToString(input.SAMAccountName), f.groupName) {
+		f.describePrincipalGroupCalls++
+		if strings.EqualFold(aws.ToString(input.SAMAccountName), f.unsupportedName) {
+			return nil, &dstypes.ResourceNotFoundException{}
+		}
+		return nil, errors.New("unexpected DescribeGroup principal")
 	}
 	return &ds.DescribeGroupOutput{
 		DirectoryId:    aws.String(f.directoryID),
@@ -58,6 +70,9 @@ func (f *groupMemberLifecycleClient) DescribeGroup(_ context.Context, input *ds.
 func (f *groupMemberLifecycleClient) ListGroupMembers(_ context.Context, input *ds.ListGroupMembersInput, _ ...func(*ds.Options)) (*ds.ListGroupMembersOutput, error) {
 	if f.listMembersErr != nil {
 		return nil, f.listMembersErr
+	}
+	if f.confirmationErr != nil && len(f.addCalls) > 0 {
+		return nil, f.confirmationErr
 	}
 	if aws.ToString(input.DirectoryId) != f.directoryID || !strings.EqualFold(aws.ToString(input.SAMAccountName), f.groupName) {
 		return nil, errors.New("unexpected ListGroupMembers request")
@@ -82,6 +97,9 @@ func (f *groupMemberLifecycleClient) AddGroupMember(_ context.Context, input *ds
 	if sid == "" {
 		return nil, errors.New("unexpected AddGroupMember principal")
 	}
+	if f.addSIDOverride != "" {
+		sid = f.addSIDOverride
+	}
 	f.members = append(f.members, directoryMember(name, sid))
 	return &ds.AddGroupMemberOutput{}, nil
 }
@@ -100,6 +118,7 @@ func (f *groupMemberLifecycleClient) RemoveGroupMember(_ context.Context, input 
 }
 
 func (f *groupMemberLifecycleClient) DescribeUser(_ context.Context, input *ds.DescribeUserInput, _ ...func(*ds.Options)) (*ds.DescribeUserOutput, error) {
+	f.describeUserCalls++
 	if f.describeUserErr != nil {
 		return nil, f.describeUserErr
 	}
@@ -159,6 +178,80 @@ func TestGroupMemberCreateReadDriftAndRecreate(t *testing.T) {
 	}
 	assertGroupMemberState(t, recreated.State)
 	assertRemoteMembers(t, client, map[string]string{testMemberName: testMemberSID, testOtherName: testOtherSID})
+}
+
+func TestGroupMemberCreateRetainsResolvedSIDsWhenConfirmationFails(t *testing.T) {
+	client := newGroupMemberLifecycleClient()
+	client.confirmationErr = errors.New("confirmation list unavailable")
+	implementation := &groupMemberResource{client: client}
+	plan := groupMemberPlan(t, plannedGroupMember(testMemberName, types.StringNull()))
+	created := &resource.CreateResponse{State: groupMemberEmptyState(t)}
+
+	implementation.Create(context.Background(), resource.CreateRequest{Plan: plan}, created)
+
+	if !created.Diagnostics.HasError() || len(created.Diagnostics.Errors()) != 1 {
+		t.Fatalf("expected one confirmation diagnostic, got %v", created.Diagnostics)
+	}
+	diagnostic := created.Diagnostics.Errors()[0]
+	if diagnostic.Summary() != "Cannot confirm added group member" || !strings.Contains(diagnostic.Detail(), client.confirmationErr.Error()) {
+		t.Fatalf("expected the confirmation failure diagnostic, got %v", created.Diagnostics)
+	}
+	if len(client.addCalls) != 1 || aws.ToString(client.addCalls[0].MemberName) != testMemberName {
+		t.Fatalf("expected one acknowledged add for %q, got %#v", testMemberName, client.addCalls)
+	}
+	assertGroupMemberSIDs(t, created.State, testMemberSID)
+	assertRemoteMembers(t, client, map[string]string{testMemberName: testMemberSID})
+}
+
+func TestGroupMemberCreateRetainsSIDsWhenConfirmationFindsReplacement(t *testing.T) {
+	const replacementSID = "S-1-alice-replacement"
+	client := newGroupMemberLifecycleClient()
+	client.addSIDOverride = replacementSID
+	implementation := &groupMemberResource{client: client}
+	plan := groupMemberPlan(t, plannedGroupMember(testMemberName, types.StringNull()))
+	created := &resource.CreateResponse{State: groupMemberEmptyState(t)}
+
+	implementation.Create(context.Background(), resource.CreateRequest{Plan: plan}, created)
+
+	if !created.Diagnostics.HasError() || len(created.Diagnostics.Errors()) != 1 {
+		t.Fatalf("expected one confirmation diagnostic, got %v", created.Diagnostics)
+	}
+	diagnostic := created.Diagnostics.Errors()[0]
+	if diagnostic.Summary() != "Cannot confirm added group member" || !strings.Contains(diagnostic.Detail(), "member identity changed during write confirmation") {
+		t.Fatalf("expected a member identity mismatch diagnostic, got %v", created.Diagnostics)
+	}
+	if len(client.addCalls) != 1 {
+		t.Fatalf("expected one acknowledged add, got %d", len(client.addCalls))
+	}
+	assertGroupMemberSIDs(t, created.State, testMemberSID)
+	assertRemoteMembers(t, client, map[string]string{testMemberName: replacementSID})
+}
+
+func TestGroupMemberCreateConfirmsComputerFromMembershipList(t *testing.T) {
+	const (
+		computerName = "workstation$"
+		computerSID  = "S-1-workstation"
+	)
+	client := newGroupMemberLifecycleClient()
+	client.unsupportedName = computerName
+	client.principalSIDs[strings.ToLower(computerName)] = computerSID
+	implementation := &groupMemberResource{client: client}
+	plan := groupMemberPlan(t, plannedGroupMember(computerName, types.StringNull()))
+	created := &resource.CreateResponse{State: groupMemberEmptyState(t)}
+
+	implementation.Create(context.Background(), resource.CreateRequest{Plan: plan}, created)
+
+	if created.Diagnostics.HasError() {
+		t.Fatalf("expected the computer membership to be confirmed from the list, got %v", created.Diagnostics)
+	}
+	if client.describeUserCalls != 0 || client.describePrincipalGroupCalls != 1 {
+		t.Fatalf("expected unsupported principal fallback through DescribeGroup, got user lookups=%d group lookups=%d", client.describeUserCalls, client.describePrincipalGroupCalls)
+	}
+	if len(client.addCalls) != 1 || aws.ToString(client.addCalls[0].MemberName) != computerName {
+		t.Fatalf("expected one computer membership add, got %#v", client.addCalls)
+	}
+	assertGroupMemberSIDs(t, created.State, computerSID)
+	assertRemoteMembers(t, client, map[string]string{computerName: computerSID})
 }
 
 func TestGroupMemberImportIsReadOnly(t *testing.T) {
@@ -355,13 +448,18 @@ func groupMemberSchema(t *testing.T) resourceschema.Schema {
 
 func assertGroupMemberState(t *testing.T, state tfsdk.State) {
 	t.Helper()
+	assertGroupMemberSIDs(t, state, testMemberSID)
+}
+
+func assertGroupMemberSIDs(t *testing.T, state tfsdk.State, memberSID string) {
+	t.Helper()
 	var actual membership
 	diagnostics := state.Get(context.Background(), &actual)
 	if diagnostics.HasError() {
 		t.Fatalf("could not read membership state: %v", diagnostics)
 	}
-	if actual.GroupSID.ValueString() != testGroupSID || actual.MemberSID.ValueString() != testMemberSID {
-		t.Fatalf("unexpected stored SIDs: group=%q member=%q", actual.GroupSID.ValueString(), actual.MemberSID.ValueString())
+	if actual.GroupSID.ValueString() != testGroupSID || actual.MemberSID.ValueString() != memberSID {
+		t.Fatalf("unexpected stored SIDs: group=%q member=%q, want group=%q member=%q", actual.GroupSID.ValueString(), actual.MemberSID.ValueString(), testGroupSID, memberSID)
 	}
 }
 
