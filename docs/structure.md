@@ -7,7 +7,8 @@
 ├── main.go                         provider server entry point
 ├── internal/
 │   ├── provider/                   provider schema, configuration, registration
-│   ├── conns/                      AWS SDK configuration, shared clients, request scheduling
+│   ├── logging/                    Terraform action context and outcomes
+│   ├── conns/                      AWS SDK configuration, shared clients, scheduling and attempt logs
 │   └── service/
 │       ├── connect/                Connect resources, data sources, coordinators, tests
 │       └── directoryservicedata/   Direct group membership lifecycle and SID verification
@@ -20,7 +21,7 @@
 └── terraform-registry-manifest.json
 ```
 
-The implemented packages follow the provider, connection, and service boundaries below. Milestone M2 adds four plural discovery data sources.
+The implemented packages follow the provider, connection, and service boundaries below. M19 adds standard queue discovery alongside the four M2 data sources.
 
 ## Implemented and planned layout
 
@@ -37,6 +38,8 @@ Registered lifecycle and lookup paths include:
 │   │   ├── config.go               AWS SDK v2 configuration
 │   │   ├── client.go               cached service client factory
 │   │   ├── tags.go                 provider tagging configuration data
+│   │   ├── directory_pacing.go     shared directory read/write and client-wide quotas
+│   │   ├── logging.go              per-attempt AWS metadata and safe error codes
 │   │   ├── middleware.go           per-attempt Connect scheduling middleware
 │   │   └── scheduler.go            operation pacing and in-flight bound
 │   └── service/
@@ -46,6 +49,7 @@ Registered lifecycle and lookup paths include:
 │           ├── queue_quick_connect_associations_resource.go
 │           ├── queue_quick_connect_associations_resource_test.go
 │           ├── quick_connect_resource.go
+│           ├── queues_data_source.go
 │           ├── quick_connects_data_source.go
 │           ├── profiles_data_source.go
 │           ├── user_resource.go
@@ -63,6 +67,7 @@ Registered lifecycle and lookup paths include:
 ├── examples/
 │   ├── provider/provider.tf
 │   ├── data-sources/
+│   │   ├── awscontrib_connect_queues/data-source.tf
 │   │   └── awscontrib_connect_quick_connects/data-source.tf
 │   └── resources/
 │       └── awscontrib_connect_queue_quick_connect_associations/
@@ -118,6 +123,12 @@ table coordinator key: instance + data table
 ```
 
 Service packages must not import `internal/provider` or sibling services. Shared packages require more than one demonstrated consumer.
+
+## Logging boundary
+
+Start provider configuration, resource and data-source configuration, CRUD, import, plan modification and custom configuration validation with `logging.Start`. Supply the literal receiver type and method, defer the returned finish function, and pass the returned context to helpers and clients. Write decision events with [tflog](https://developer.hashicorp.com/terraform/plugin/log/writing). Keep attribute validation and schema enumeration quiet.
+
+Both clients register a [Finalize middleware](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/middleware.html) after signing inside the retry loop. Each operation stack owns its attempt counter. Keep the field allowlist in [provider logging](overview.md#provider-logging) and never forward arbitrary service responses or diagnostic messages.
 
 ## Request scheduling boundary
 

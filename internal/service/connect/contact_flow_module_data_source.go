@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -123,7 +124,10 @@ func (d *contactFlowModuleDataSource) Schema(_ context.Context, _ datasource.Sch
 	}
 }
 
-func (d *contactFlowModuleDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+func (d *contactFlowModuleDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "contactFlowModuleDataSource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -141,6 +145,9 @@ func (d *contactFlowModuleDataSource) Configure(_ context.Context, req datasourc
 }
 
 func (d *contactFlowModuleDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "contactFlowModuleDataSource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data contactFlowModuleDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -175,6 +182,7 @@ func (d *contactFlowModuleDataSource) Read(ctx context.Context, req datasource.R
 			matchingModules = append(matchingModules, module)
 		}
 	}
+	logging.ExactLookup(ctx, "SearchContactFlowModules", len(matchingModules))
 
 	switch len(matchingModules) {
 	case 0:
@@ -220,9 +228,11 @@ func (d *contactFlowModuleDataSource) searchContactFlowModules(ctx context.Conte
 		if output == nil {
 			return nil, fmt.Errorf("SearchContactFlowModules returned a nil response")
 		}
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "SearchContactFlowModules", len(seenTokens)+1, len(output.ContactFlowModules), hasNextPage)
 
 		modules = append(modules, output.ContactFlowModules...)
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		if !hasNextPage {
 			return modules, nil
 		}
 		token := aws.ToString(output.NextToken)

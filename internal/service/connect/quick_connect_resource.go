@@ -11,6 +11,7 @@ import (
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/hans-m-song/terraform-provider-awscontrib/internal/conns"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -23,6 +24,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const quickConnectAdoptionLookupAttempts = 3
@@ -189,7 +191,10 @@ func (r *quickConnectResource) Schema(_ context.Context, _ resource.SchemaReques
 	}
 }
 
-func (r *quickConnectResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+func (r *quickConnectResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "quickConnectResource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -214,6 +219,9 @@ func (r *quickConnectResource) ConfigValidators(context.Context) []resource.Conf
 }
 
 func (r *quickConnectResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectResource.ModifyPlan", &resp.Diagnostics)
+	defer finish()
+
 	if req.Plan.Raw.IsNull() {
 		return
 	}
@@ -240,6 +248,9 @@ func (r *quickConnectResource) ModifyPlan(ctx context.Context, req resource.Modi
 }
 
 func (r *quickConnectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectResource.Create", &resp.Diagnostics)
+	defer finish()
+
 	var planned quickConnectResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -295,6 +306,9 @@ func (r *quickConnectResource) Create(ctx context.Context, req resource.CreateRe
 	if err != nil {
 		if isQuickConnectDuplicate(err) {
 			if planned.AdoptExisting.ValueBool() {
+				tflog.Warn(ctx, "Quick-connect create conflicted with an existing object, checking for adoption", map[string]any{
+					"operation": "CreateQuickConnect",
+				})
 				candidate, lookupErr := r.findQuickConnectAfterDuplicate(ctx, configuration.instanceID, configuration.name)
 				if lookupErr != nil {
 					resp.Diagnostics.AddError("Unable To Confirm Quick Connect Adoption", fmt.Sprintf("Amazon Connect reported that quick connect %q already exists, but the follow-up lookup failed: %s", configuration.name, lookupErr))
@@ -327,6 +341,9 @@ func (r *quickConnectResource) Create(ctx context.Context, req resource.CreateRe
 }
 
 func (r *quickConnectResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectResource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var state quickConnectResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -341,6 +358,10 @@ func (r *quickConnectResource) Read(ctx context.Context, req resource.ReadReques
 
 	remote, err := r.describeQuickConnect(ctx, instanceID, quickConnectID)
 	if isQuickConnectNotFound(err) {
+		tflog.Debug(ctx, "Quick connect is absent and will be removed from state", map[string]any{
+			"operation":    "DescribeQuickConnect",
+			"result_count": 0,
+		})
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -363,6 +384,9 @@ func (r *quickConnectResource) Read(ctx context.Context, req resource.ReadReques
 }
 
 func (r *quickConnectResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectResource.Update", &resp.Diagnostics)
+	defer finish()
+
 	var prior quickConnectResourceModel
 	var planned quickConnectResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
@@ -382,6 +406,12 @@ func (r *quickConnectResource) Update(ctx context.Context, req resource.UpdateRe
 	if configuredDescription.IsNull() || planned.Description.IsNull() {
 		configuration.description = nil
 		configuration.preserveDescription = true
+		if configuredDescription.IsNull() {
+			tflog.Debug(ctx, "Retaining omitted quick-connect description", map[string]any{
+				"operation": "UpdateQuickConnectName",
+				"retained":  true,
+			})
+		}
 	} else {
 		if configuredDescription.IsUnknown() || planned.Description.IsUnknown() {
 			resp.Diagnostics.AddAttributeError(path.Root("description"), "Unknown Quick Connect Description", "description must be known before an Amazon Connect request can be sent")
@@ -418,6 +448,9 @@ func (r *quickConnectResource) Update(ctx context.Context, req resource.UpdateRe
 }
 
 func (r *quickConnectResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectResource.Delete", &resp.Diagnostics)
+	defer finish()
+
 	var state quickConnectResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -429,6 +462,10 @@ func (r *quickConnectResource) Delete(ctx context.Context, req resource.DeleteRe
 		return
 	}
 	if state.Adopted.ValueBool() && !state.DestroyAdopted.ValueBool() {
+		tflog.Debug(ctx, "Retaining adopted quick connect during delete", map[string]any{
+			"operation": "DeleteQuickConnect",
+			"retained":  true,
+		})
 		return
 	}
 
@@ -447,6 +484,9 @@ func (r *quickConnectResource) Delete(ctx context.Context, req resource.DeleteRe
 }
 
 func (r *quickConnectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectResource.ImportState", &resp.Diagnostics)
+	defer finish()
+
 	instanceID, quickConnectID, found := strings.Cut(req.ID, ":")
 	if !found || instanceID == "" || quickConnectID == "" || strings.Contains(quickConnectID, ":") || strings.TrimSpace(instanceID) != instanceID || strings.TrimSpace(quickConnectID) != quickConnectID {
 		resp.Diagnostics.AddError("Unexpected Import Identifier", fmt.Sprintf("expected import identifier with format instance_id:quick_connect_id; got %q", req.ID))
@@ -491,7 +531,9 @@ func (r *quickConnectResource) findQuickConnectsByName(ctx context.Context, inst
 				matches = append(matches, summary)
 			}
 		}
-		if aws.ToString(output.NextToken) == "" {
+		hasNextPage := aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "ListQuickConnects", len(seenTokens)+1, len(output.QuickConnectSummaryList), hasNextPage)
+		if !hasNextPage {
 			return matches, nil
 		}
 		token := aws.ToString(output.NextToken)
@@ -589,6 +631,13 @@ func (r *quickConnectResource) adoptQuickConnect(ctx context.Context, resp *reso
 	}
 	state = quickConnectPlannedState(planned, quickConnectID, true, tags, state.Description)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	if !resp.Diagnostics.HasError() {
+		tflog.Info(ctx, "Adopted existing quick connect", map[string]any{
+			"decision":     "quick_connect_adopted",
+			"adopted":      true,
+			"result_count": 1,
+		})
+	}
 }
 
 func (r *quickConnectResource) describeQuickConnect(ctx context.Context, instanceID, quickConnectID string) (*connecttypes.QuickConnect, error) {
@@ -613,8 +662,8 @@ func (r *quickConnectResource) reconcileQuickConnect(ctx context.Context, instan
 	if err != nil {
 		return fmt.Errorf("could not read existing quick-connect target: %w", err)
 	}
-
 	if !quickConnectNameAndDescriptionMatch(remote, configuration) {
+		tflog.Debug(ctx, "Reconciling quick connect", map[string]any{"operation": "UpdateQuickConnectName"})
 		if _, err := r.client.UpdateQuickConnectName(ctx, &awsconnect.UpdateQuickConnectNameInput{
 			Description:    configuration.description,
 			InstanceId:     aws.String(instanceID),
@@ -626,6 +675,7 @@ func (r *quickConnectResource) reconcileQuickConnect(ctx context.Context, instan
 	}
 
 	if remoteTarget != configuration.target {
+		tflog.Debug(ctx, "Reconciling quick connect", map[string]any{"operation": "UpdateQuickConnectConfig"})
 		if _, err := r.client.UpdateQuickConnectConfig(ctx, &awsconnect.UpdateQuickConnectConfigInput{
 			InstanceId:         aws.String(instanceID),
 			QuickConnectConfig: quickConnectAWSConfig(configuration.target),
@@ -870,6 +920,9 @@ func (v quickConnectConfigValidator) MarkdownDescription(ctx context.Context) st
 }
 
 func (quickConnectConfigValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectConfigValidator.ValidateResource", &resp.Diagnostics)
+	defer finish()
+
 	var model quickConnectResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &model)...)
 	if resp.Diagnostics.HasError() || model.Type.IsNull() || model.Type.IsUnknown() || model.Config.IsNull() || model.Config.IsUnknown() {

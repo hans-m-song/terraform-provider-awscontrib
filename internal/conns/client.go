@@ -29,7 +29,7 @@ func (c *Client) Connect() *awsconnect.Client {
 		}
 
 		c.connectClient = awsconnect.NewFromConfig(c.awsConfig, func(options *awsconnect.Options) {
-			options.APIOptions = append(options.APIOptions, connectSchedulingAPIOption(c.connectScheduler))
+			options.APIOptions = append(options.APIOptions, connectSchedulingAPIOption(c.connectScheduler), logAWSAttempts)
 		})
 	})
 
@@ -44,7 +44,7 @@ func (c *Client) DirectoryServiceData() *directoryservicedata.Client {
 			if retryerMaxAttempts := options.Retryer.MaxAttempts(); retryerMaxAttempts > 0 {
 				options.RetryMaxAttempts = max(options.RetryMaxAttempts, retryerMaxAttempts, directoryServiceDataMinRetryAttempts)
 			}
-			options.APIOptions = append(options.APIOptions, directoryServiceDataSchedulingAPIOption(scheduler))
+			options.APIOptions = append(options.APIOptions, directoryServiceDataSchedulingAPIOption(scheduler), logAWSAttempts)
 		})
 	})
 

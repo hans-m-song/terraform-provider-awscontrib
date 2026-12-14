@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -19,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const (
@@ -152,7 +154,10 @@ func (r *queueQuickConnectAssociationsResource) Schema(_ context.Context, _ reso
 	}
 }
 
-func (r *queueQuickConnectAssociationsResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+func (r *queueQuickConnectAssociationsResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "queueQuickConnectAssociationsResource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -170,6 +175,9 @@ func (r *queueQuickConnectAssociationsResource) Configure(_ context.Context, req
 }
 
 func (r *queueQuickConnectAssociationsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	ctx, finish := logging.Start(ctx, "queueQuickConnectAssociationsResource.Create", &resp.Diagnostics)
+	defer finish()
+
 	var data queueQuickConnectAssociationsModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -198,6 +206,9 @@ func (r *queueQuickConnectAssociationsResource) Create(ctx context.Context, req 
 }
 
 func (r *queueQuickConnectAssociationsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "queueQuickConnectAssociationsResource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data queueQuickConnectAssociationsModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -224,6 +235,11 @@ func (r *queueQuickConnectAssociationsResource) Read(ctx context.Context, req re
 	}
 
 	presentIDs := intersectQuickConnectIDs(ownedIDs, remoteIDs)
+	tflog.Debug(ctx, "Observed owned queue quick-connect associations", map[string]any{
+		"operation":    "ListQueueQuickConnects",
+		"result_count": len(presentIDs),
+		"drift_count":  len(ownedIDs) - len(presentIDs),
+	})
 	if len(presentIDs) == 0 {
 		resp.State.RemoveResource(ctx)
 		return
@@ -238,6 +254,9 @@ func (r *queueQuickConnectAssociationsResource) Read(ctx context.Context, req re
 }
 
 func (r *queueQuickConnectAssociationsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	ctx, finish := logging.Start(ctx, "queueQuickConnectAssociationsResource.Update", &resp.Diagnostics)
+	defer finish()
+
 	var prior queueQuickConnectAssociationsModel
 	var planned queueQuickConnectAssociationsModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
@@ -271,6 +290,9 @@ func (r *queueQuickConnectAssociationsResource) Update(ctx context.Context, req 
 }
 
 func (r *queueQuickConnectAssociationsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	ctx, finish := logging.Start(ctx, "queueQuickConnectAssociationsResource.Delete", &resp.Diagnostics)
+	defer finish()
+
 	var data queueQuickConnectAssociationsModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -296,6 +318,9 @@ func (r *queueQuickConnectAssociationsResource) Delete(ctx context.Context, req 
 }
 
 func (r *queueQuickConnectAssociationsResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	ctx, finish := logging.Start(ctx, "queueQuickConnectAssociationsResource.ImportState", &resp.Diagnostics)
+	defer finish()
+
 	identity, err := parseAssociationImportID(req.ID)
 	if err != nil {
 		resp.Diagnostics.AddError("Unexpected Import Identifier", err.Error())
@@ -314,6 +339,10 @@ func (r *queueQuickConnectAssociationsResource) createAssociations(ctx context.C
 			return err
 		}
 		missingIDs := missingQuickConnectIDs(declaredIDs, remoteIDs)
+		tflog.Debug(ctx, "Calculated missing queue quick-connect associations", map[string]any{
+			"decision":     "associate_missing_queue_quick_connects",
+			"result_count": len(missingIDs),
+		})
 		if len(missingIDs) == 0 {
 			return nil
 		}
@@ -367,6 +396,12 @@ func (r *queueQuickConnectAssociationsResource) updateAssociations(ctx context.C
 			delete(remoteAfterRemoval, id)
 		}
 		addedIDs := missingQuickConnectIDs(plannedIDs, remoteAfterRemoval)
+		tflog.Debug(ctx, "Calculated queue quick-connect changes", map[string]any{
+			"decision":      "reconcile_queue_quick_connect_associations",
+			"result_count":  len(addedIDs) + len(removedIDs),
+			"added_count":   len(addedIDs),
+			"removed_count": len(removedIDs),
+		})
 		if len(removedIDs) == 0 && len(addedIDs) == 0 {
 			return nil
 		}
@@ -397,6 +432,10 @@ func (r *queueQuickConnectAssociationsResource) mutateAssociations(ctx context.C
 		}
 		batch := ids[start:end]
 		if associate {
+			tflog.Debug(ctx, "Sending queue quick-connect association batch", map[string]any{
+				"operation":  "AssociateQueueQuickConnects",
+				"batch_size": len(batch),
+			})
 			if _, err := r.client.AssociateQueueQuickConnects(ctx, &awsconnect.AssociateQueueQuickConnectsInput{
 				InstanceId:      aws.String(identity.instanceID),
 				QueueId:         aws.String(identity.queueID),
@@ -407,6 +446,10 @@ func (r *queueQuickConnectAssociationsResource) mutateAssociations(ctx context.C
 			continue
 		}
 
+		tflog.Debug(ctx, "Sending queue quick-connect disassociation batch", map[string]any{
+			"operation":  "DisassociateQueueQuickConnects",
+			"batch_size": len(batch),
+		})
 		if _, err := r.client.DisassociateQueueQuickConnects(ctx, &awsconnect.DisassociateQueueQuickConnectsInput{
 			InstanceId:      aws.String(identity.instanceID),
 			QueueId:         aws.String(identity.queueID),
@@ -431,6 +474,10 @@ func (r *queueQuickConnectAssociationsResource) listAssociations(ctx context.Con
 		})
 		if err != nil {
 			if isResourceNotFound(err) {
+				tflog.Debug(ctx, "Treating missing queue quick-connect list as empty", map[string]any{
+					"operation":    "ListQueueQuickConnects",
+					"result_count": 0,
+				})
 				return remoteIDs, nil
 			}
 			return nil, err
@@ -443,7 +490,9 @@ func (r *queueQuickConnectAssociationsResource) listAssociations(ctx context.Con
 				remoteIDs[id] = struct{}{}
 			}
 		}
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "ListQueueQuickConnects", len(seenTokens)+1, len(output.QuickConnectSummaryList), hasNextPage)
+		if !hasNextPage {
 			return remoteIDs, nil
 		}
 		token := aws.ToString(output.NextToken)
@@ -477,6 +526,12 @@ func (r *queueQuickConnectAssociationsResource) reconcileMembership(ctx context.
 			if associationMembershipMatches(remoteIDs, expectedMembership) {
 				return nil
 			}
+			tflog.Debug(ctx, "Queue quick-connect membership has not converged", map[string]any{
+				"decision":       "queue_quick_connect_membership_not_converged",
+				"result_count":   len(remoteIDs),
+				"expected_count": len(expectedMembership),
+				"poll":           attempt,
+			})
 		} else {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return err
@@ -485,6 +540,10 @@ func (r *queueQuickConnectAssociationsResource) reconcileMembership(ctx context.
 				return err
 			}
 			lastTransientError = err
+			tflog.Warn(ctx, "Transient failure reading queue quick-connect associations during reconciliation", map[string]any{
+				"operation": "ListQueueQuickConnects",
+				"poll":      attempt,
+			})
 		}
 
 		if attempt < policy.attempts {

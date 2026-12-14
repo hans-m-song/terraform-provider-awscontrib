@@ -8,6 +8,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ds "github.com/aws/aws-sdk-go-v2/service/directoryservicedata"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const groupMemberPageSize = 250
@@ -127,6 +129,7 @@ func lookupMembership(
 		}
 
 		token := aws.ToString(members.NextToken)
+		logging.Page(ctx, "ListGroupMembers", len(seenTokens)+1, len(members.Members), token != "")
 		if token == "" {
 			break
 		}
@@ -140,6 +143,7 @@ func lookupMembership(
 		nextToken = &token
 	}
 
+	tflog.Debug(ctx, "Checked direct membership", map[string]any{"present": foundMemberSID != ""})
 	return groupSID, foundMemberSID, nil
 }
 

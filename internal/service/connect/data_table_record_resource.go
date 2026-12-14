@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -18,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const maxDataTablePrimaryValuesPerPage = 1000
@@ -118,7 +120,10 @@ func (r *dataTableRecordResource) ConfigValidators(context.Context) []resource.C
 	return []resource.ConfigValidator{dataTableRecordConfigValidator{}}
 }
 
-func (r *dataTableRecordResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+func (r *dataTableRecordResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "dataTableRecordResource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -131,6 +136,9 @@ func (r *dataTableRecordResource) Configure(_ context.Context, req resource.Conf
 }
 
 func (r *dataTableRecordResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableRecordResource.ImportState", &resp.Diagnostics)
+	defer finish()
+
 	identity, err := parseDataTableRecordImportID(req.ID)
 	if err != nil {
 		resp.Diagnostics.AddError("Unexpected Import Identifier", err.Error())
@@ -143,6 +151,9 @@ func (r *dataTableRecordResource) ImportState(ctx context.Context, req resource.
 }
 
 func (r *dataTableRecordResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableRecordResource.Create", &resp.Diagnostics)
+	defer finish()
+
 	var planned dataTableRecordModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -154,6 +165,10 @@ func (r *dataTableRecordResource) Create(ctx context.Context, req resource.Creat
 		return
 	}
 	err := r.coordinator.withLock(configuration.key, func() error {
+		tflog.Debug(ctx, "Sending data-table record create batch", map[string]any{
+			"operation":  "BatchCreateDataTableValue",
+			"batch_size": len(configuration.values),
+		})
 		output, err := r.client.BatchCreateDataTableValue(ctx, &awsconnect.BatchCreateDataTableValueInput{
 			DataTableId: aws.String(configuration.key.dataTableID),
 			InstanceId:  aws.String(configuration.key.instanceID),
@@ -197,6 +212,9 @@ func (r *dataTableRecordResource) Create(ctx context.Context, req resource.Creat
 }
 
 func (r *dataTableRecordResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableRecordResource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var state dataTableRecordModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -235,6 +253,9 @@ func (r *dataTableRecordResource) Read(ctx context.Context, req resource.ReadReq
 }
 
 func (r *dataTableRecordResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableRecordResource.Update", &resp.Diagnostics)
+	defer finish()
+
 	var prior dataTableRecordModel
 	var planned dataTableRecordModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
@@ -270,6 +291,9 @@ func (r *dataTableRecordResource) Update(ctx context.Context, req resource.Updat
 }
 
 func (r *dataTableRecordResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableRecordResource.Delete", &resp.Diagnostics)
+	defer finish()
+
 	var state dataTableRecordModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -295,6 +319,10 @@ func (r *dataTableRecordResource) Delete(ctx context.Context, req resource.Delet
 		if len(deletes) == 0 {
 			return nil
 		}
+		tflog.Debug(ctx, "Sending data-table record delete batch", map[string]any{
+			"operation":  "BatchDeleteDataTableValue",
+			"batch_size": len(deletes),
+		})
 		output, err := r.client.BatchDeleteDataTableValue(ctx, &awsconnect.BatchDeleteDataTableValueInput{
 			DataTableId: aws.String(configuration.key.dataTableID), InstanceId: aws.String(configuration.key.instanceID), Values: deletes,
 		})
@@ -515,6 +543,7 @@ func (r *dataTableRecordResource) findRecordID(ctx context.Context, key dataTabl
 		}
 		nextToken = page.NextToken
 		token := aws.ToString(nextToken)
+		logging.Page(ctx, "ListDataTablePrimaryValues", len(seenTokens)+1, len(page.PrimaryValuesList), token != "")
 		if token == "" {
 			break
 		}
@@ -566,6 +595,7 @@ func (r *dataTableRecordResource) findPrimaryValuesByID(ctx context.Context, key
 		}
 		nextToken = page.NextToken
 		token := aws.ToString(nextToken)
+		logging.Page(ctx, "ListDataTablePrimaryValues", len(seenTokens)+1, len(page.PrimaryValuesList), token != "")
 		if token == "" {
 			break
 		}
@@ -654,6 +684,7 @@ func (r *dataTableRecordResource) readRemoteRecordByID(ctx context.Context, key 
 		}
 		nextToken = page.NextToken
 		token := aws.ToString(nextToken)
+		logging.Page(ctx, "ListDataTableValues", len(seenTokens)+1, len(page.Values), token != "")
 		if token == "" {
 			break
 		}
@@ -699,7 +730,17 @@ func (r *dataTableRecordResource) reconcileRecordValues(ctx context.Context, con
 		}
 		deletes = append(deletes, connecttypes.DataTableDeleteValueIdentifier{AttributeName: aws.String(name), PrimaryValues: primaryValues, LockVersion: current.lockVersion})
 	}
+	tflog.Debug(ctx, "Calculated data-table record value changes", map[string]any{
+		"decision":     "reconcile_data_table_record_values",
+		"create_count": len(creates),
+		"update_count": len(updates),
+		"delete_count": len(deletes),
+	})
 	if len(creates) != 0 {
+		tflog.Debug(ctx, "Sending data-table record create batch", map[string]any{
+			"operation":  "BatchCreateDataTableValue",
+			"batch_size": len(creates),
+		})
 		output, err := r.client.BatchCreateDataTableValue(ctx, &awsconnect.BatchCreateDataTableValueInput{
 			DataTableId: aws.String(configuration.key.dataTableID), InstanceId: aws.String(configuration.key.instanceID),
 			Values: dataTableRecordCreateValues(configuration.primaryValues, creates),
@@ -725,6 +766,10 @@ func (r *dataTableRecordResource) reconcileRecordValues(ctx context.Context, con
 		}
 	}
 	if len(updates) != 0 {
+		tflog.Debug(ctx, "Sending data-table record update batch", map[string]any{
+			"operation":  "BatchUpdateDataTableValue",
+			"batch_size": len(updates),
+		})
 		output, err := r.client.BatchUpdateDataTableValue(ctx, &awsconnect.BatchUpdateDataTableValueInput{
 			DataTableId: aws.String(configuration.key.dataTableID), InstanceId: aws.String(configuration.key.instanceID), Values: updates,
 		})
@@ -742,6 +787,10 @@ func (r *dataTableRecordResource) reconcileRecordValues(ctx context.Context, con
 		}
 	}
 	if len(deletes) != 0 {
+		tflog.Debug(ctx, "Sending data-table record delete batch", map[string]any{
+			"operation":  "BatchDeleteDataTableValue",
+			"batch_size": len(deletes),
+		})
 		output, err := r.client.BatchDeleteDataTableValue(ctx, &awsconnect.BatchDeleteDataTableValueInput{
 			DataTableId: aws.String(configuration.key.dataTableID), InstanceId: aws.String(configuration.key.instanceID), Values: deletes,
 		})
@@ -882,6 +931,9 @@ func (dataTableRecordConfigValidator) MarkdownDescription(ctx context.Context) s
 }
 
 func (dataTableRecordConfigValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableRecordConfigValidator.ValidateResource", &resp.Diagnostics)
+	defer finish()
+
 	knownMaps := make(map[string]types.Map, 2)
 	for _, attributeName := range []string{"primary_values", "values"} {
 		var value types.Map

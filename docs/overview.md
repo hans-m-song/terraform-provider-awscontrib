@@ -17,7 +17,7 @@ The provider bootstrap, Amazon Connect lifecycle resources, process-local reques
 - provider configuration uses AWS SDK for Go v2 with optional `profile` and `region`; as of 2026-10-13, provider `default_tags` and `ignore_tags` blocks also carry resource tagging settings;
 - `internal/conns` owns AWS configuration and client construction;
 - one configured provider process reuses one Amazon Connect SDK client and paces every physical request attempt by API operation;
-- `internal/service/connect` owns six resources, three singular lookup data sources, and four plural discovery data sources;
+- `internal/service/connect` owns six resources, three singular lookup data sources, and five plural discovery data sources;
 - scaffold resources, data sources, actions, functions, and ephemeral resources have been removed;
 - registered resources manage users, quick connects, queue/quick-connect associations, hours-of-operation overrides, combined data tables, and composite-key data-table records;
 - stable computed data-table and record identities are preserved during in-place planning so dependent records are not falsely replaced;
@@ -46,6 +46,24 @@ Documentation schema export is pinned to Terraform CLI 1.14.0. `terraform-plugin
 The compatibility baseline is Terraform CLI 1.0 or newer and Go 1.26. Protocol 6 officially supports Terraform 1.0 and later. Go 1.26 aligns with the current `terraform-provider-aws` development baseline as observed on 2026-08-18; the exact patch version must be pinned consistently in `go.mod`, `tools/go.mod`, CI, and contributor documentation during bootstrap.
 
 Provider configuration must support the AWS shared configuration and credentials files, including explicit `profile` selection. At implementation time, select the most well-supported maintained integration. Prefer stable AWS SDK for Go v2 APIs. Reuse a HashiCorp AWS configuration helper only if its then-current release status, maintenance, documentation, and upstream adoption make it better supported than direct SDK configuration. Record the evidence and pinned version; do not preserve a dependency merely because it was previously considered.
+
+## Provider logging
+
+Use `TF_LOG_PROVIDER=DEBUG terraform validate` to inspect offline validation. For an authorized Terraform operation, set `TF_LOG_PROVIDER=TRACE` to include individual AWS attempts. Terraform's [logging controls](https://developer.hashicorp.com/terraform/plugin/log/managing) apply across the run. A global `TF_LOG` setting takes precedence.
+
+Filter for `@module=awscontrib`. The `caller` field names the originating Go method, for example `groupMemberResource.Create`. It follows the action through helper functions and AWS attempts. Terraform's `@caller` identifies the source line that wrote the log. Use `tf_req_id` when available to separate concurrent requests.
+
+| Level | Events |
+|---|---|
+| ERROR | Failed provider action with diagnostic counts. If the latest recorded AWS attempt failed, `last_aws_operation` and `last_aws_error_code` describe that attempt. |
+| WARN | AWS throttling, subsequent SDK attempts and actions that completed with warnings. |
+| INFO | Adoption and preparation of import state. |
+| DEBUG | Action start and finish, elapsed milliseconds, outcome, diagnostic counts, discovery totals and reconciliation decisions. |
+| TRACE | Page summaries and individual AWS requests and results. Each attempt includes `service`, `operation` and `attempt`. Results include `duration_ms`, `outcome`, HTTP `status` when available and a safe `error_code` on failure. |
+
+An attempt number starts at one for each SDK call, including a new page. An attempt can fail before a successful retry. Use the action outcome to determine whether the provider returned an error. The last failed attempt is context only and may have been handled by the provider.
+
+Provider-authored events use fixed labels, counts, flags and selected AWS error codes. They exclude request and response bodies, headers, URLs, pagination tokens, resource IDs, names, tag contents, credentials, state, raw errors and diagnostic text. Terraform, SDKs and other providers may emit sensitive details independently. Review and redact captured output before sharing.
 
 ## Connect request scheduling
 
@@ -143,9 +161,12 @@ Each plural data source requires an instance ID and returns a list of summaries 
 
 | Data source suffix | Optional filters besides `tags` |
 |---|---|
+| `connect_queues` | `name_contains` (standard queues only) |
 | `connect_quick_connects` | `name_contains`, `quick_connect_types` |
 | `connect_routing_profiles`, `connect_security_profiles` | `name_contains` |
 | `connect_users` | `username_contains`, `first_name_contains`, `last_name_contains` |
+
+Queue discovery requests only standard queues through [ListQueues](https://docs.aws.amazon.com/connect/latest/APIReference/API_ListQueues.html) or, for nonempty tags, [SearchQueues](https://docs.aws.amazon.com/connect/latest/APIReference/API_SearchQueues.html). Both paths exclude agent queues.
 
 Substring comparisons are literal and case-sensitive. Filters combine with AND. A quick connect may match any selected type. An email-shaped login is a username. A nonempty tag map requires every specified key/value pair and selects the AWS search API. Omitting tags or supplying an empty map imposes no tag constraint. Quick connects and profiles use their list APIs for untagged queries. Users use SearchUsers for all queries. Provider resource tagging defaults and ignore rules do not modify discovery filters.
 

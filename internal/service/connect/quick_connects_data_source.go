@@ -10,12 +10,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const (
@@ -165,7 +167,10 @@ func (d *quickConnectsDataSource) Schema(_ context.Context, _ datasource.SchemaR
 	}
 }
 
-func (d *quickConnectsDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+func (d *quickConnectsDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "quickConnectsDataSource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -183,6 +188,9 @@ func (d *quickConnectsDataSource) Configure(_ context.Context, req datasource.Co
 }
 
 func (d *quickConnectsDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "quickConnectsDataSource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data quickConnectsDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -216,6 +224,10 @@ func (d *quickConnectsDataSource) Read(ctx context.Context, req datasource.ReadR
 		return
 	}
 
+	operation := "ListQuickConnects"
+	if tagFilter != nil {
+		operation = "SearchQuickConnects"
+	}
 	var summaries []connecttypes.QuickConnectSummary
 	var err error
 	if tagFilter == nil {
@@ -262,6 +274,16 @@ func (d *quickConnectsDataSource) Read(ctx context.Context, req datasource.ReadR
 		data.QuickConnects = append(data.QuickConnects, quickConnectSummaryModel(summary))
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	if !resp.Diagnostics.HasError() {
+		tflog.Debug(ctx, "Computed quick-connect discovery results", map[string]any{
+			"operation":           operation,
+			"source_count":        len(summaries),
+			"result_count":        len(data.QuickConnects),
+			"tag_filter_enabled":  tagFilter != nil,
+			"type_filter_count":   len(typeValues),
+			"name_filter_enabled": nameContains != "",
+		})
+	}
 }
 
 func quickConnectTypesFilter(ctx context.Context, configured types.Set) ([]connecttypes.QuickConnectType, map[string]struct{}, diag.Diagnostics) {
@@ -315,8 +337,10 @@ func (d *quickConnectsDataSource) listQuickConnects(ctx context.Context, instanc
 		if output == nil {
 			return nil, fmt.Errorf("list quick connects returned a nil response")
 		}
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "ListQuickConnects", len(seenTokens)+1, len(output.QuickConnectSummaryList), hasNextPage)
 		summaries = append(summaries, output.QuickConnectSummaryList...)
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		if !hasNextPage {
 			return summaries, nil
 		}
 
@@ -348,6 +372,8 @@ func (d *quickConnectsDataSource) searchQuickConnects(ctx context.Context, insta
 		if output == nil {
 			return nil, fmt.Errorf("search quick connects returned a nil response")
 		}
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "SearchQuickConnects", len(seenTokens)+1, len(output.QuickConnects), hasNextPage)
 		for _, quickConnect := range output.QuickConnects {
 			var quickConnectType connecttypes.QuickConnectType
 			if quickConnect.QuickConnectConfig != nil {
@@ -362,7 +388,7 @@ func (d *quickConnectsDataSource) searchQuickConnects(ctx context.Context, insta
 				QuickConnectType:   quickConnectType,
 			})
 		}
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		if !hasNextPage {
 			return summaries, nil
 		}
 

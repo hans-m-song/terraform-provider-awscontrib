@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -140,7 +141,10 @@ func (d *phoneNumberDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 	}
 }
 
-func (d *phoneNumberDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+func (d *phoneNumberDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "phoneNumberDataSource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -158,6 +162,9 @@ func (d *phoneNumberDataSource) Configure(_ context.Context, req datasource.Conf
 }
 
 func (d *phoneNumberDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "phoneNumberDataSource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data phoneNumberDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -189,6 +196,8 @@ func (d *phoneNumberDataSource) Read(ctx context.Context, req datasource.ReadReq
 		)
 		return
 	}
+
+	logging.ExactLookup(ctx, "ListPhoneNumbersV2", len(matches))
 
 	switch len(matches) {
 	case 0:
@@ -239,6 +248,8 @@ func (d *phoneNumberDataSource) listPhoneNumbers(ctx context.Context, instanceID
 		if output == nil {
 			return nil, errors.New("amazon connect returned an empty phone-number list response")
 		}
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "ListPhoneNumbersV2", len(seenTokens)+1, len(output.ListPhoneNumbersSummaryList), hasNextPage)
 
 		for _, summary := range output.ListPhoneNumbersSummaryList {
 			if summary.PhoneNumber != nil && aws.ToString(summary.PhoneNumber) == phoneNumber {
@@ -246,7 +257,7 @@ func (d *phoneNumberDataSource) listPhoneNumbers(ctx context.Context, instanceID
 			}
 		}
 
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		if !hasNextPage {
 			return matches, nil
 		}
 		token := aws.ToString(output.NextToken)

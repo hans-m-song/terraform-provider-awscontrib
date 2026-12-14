@@ -46,10 +46,15 @@ Do not place credentials in Terraform configuration. Configure credentials throu
 - [`awscontrib_connect_phone_number`](docs/data-sources/connect_phone_number.md)
 - [`awscontrib_connect_contact_flow_module`](docs/data-sources/connect_contact_flow_module.md)
 - [`awscontrib_connect_data_table`](docs/data-sources/connect_data_table.md)
+- [`awscontrib_connect_queues`](docs/data-sources/connect_queues.md)
 - [`awscontrib_connect_quick_connects`](docs/data-sources/connect_quick_connects.md)
 - [`awscontrib_connect_routing_profiles`](docs/data-sources/connect_routing_profiles.md)
 - [`awscontrib_connect_security_profiles`](docs/data-sources/connect_security_profiles.md)
 - [`awscontrib_connect_users`](docs/data-sources/connect_users.md)
+
+## Logging
+
+Run `TF_LOG_PROVIDER=DEBUG terraform validate` to see provider actions during offline configuration validation. Use `TRACE` during an authorized plan or apply for AWS attempt metadata. This setting affects all providers. Treat the output as sensitive. See [logging fields and levels](docs/overview.md#provider-logging).
 
 ## Development
 

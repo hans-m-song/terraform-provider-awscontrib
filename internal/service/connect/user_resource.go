@@ -13,6 +13,7 @@ import (
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/hans-m-song/terraform-provider-awscontrib/internal/conns"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -24,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const (
@@ -229,7 +231,10 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 	}
 }
 
-func (r *userResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+func (r *userResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "userResource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -245,6 +250,9 @@ func (r *userResource) Configure(_ context.Context, req resource.ConfigureReques
 }
 
 func (r *userResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	ctx, finish := logging.Start(ctx, "userResource.ModifyPlan", &resp.Diagnostics)
+	defer finish()
+
 	if req.Plan.Raw.IsNull() {
 		return
 	}
@@ -278,6 +286,9 @@ func (r *userResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRe
 }
 
 func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	ctx, finish := logging.Start(ctx, "userResource.Create", &resp.Diagnostics)
+	defer finish()
+
 	var plan userResourceModel
 	var configured userResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -348,6 +359,9 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 				resp.Diagnostics.AddError("Connect User Already Exists", fmt.Sprintf("Amazon Connect already has a user with username %q. Import it with instance_id:user_id or set adopt_existing = true to opt in to exact-username adoption.", username))
 				return
 			}
+			tflog.Warn(ctx, "Connect user create conflicted with an existing object, checking for adoption", map[string]any{
+				"operation": "CreateUser",
+			})
 			remote, lookupErr := r.findUserAfterCreateConflict(ctx, instanceID, username)
 			if lookupErr != nil {
 				resp.Diagnostics.AddError("Unable to Adopt Connect User After Create Conflict", lookupErr.Error())
@@ -426,6 +440,13 @@ func (r *userResource) finishCreate(ctx context.Context, resp *resource.CreateRe
 	state = overlayUserResourceModel(state, plan, tags)
 	state.PasswordWO = types.StringNull()
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	if adopted && !resp.Diagnostics.HasError() {
+		tflog.Info(ctx, "Adopted existing Connect user", map[string]any{
+			"decision":     "connect_user_adopted",
+			"adopted":      true,
+			"result_count": 1,
+		})
+	}
 }
 
 func (r *userResource) storeCreateIdentity(ctx context.Context, resp *resource.CreateResponse, instanceID, userID, arn string, adopted bool) bool {
@@ -440,6 +461,9 @@ func (r *userResource) storeCreateIdentity(ctx context.Context, resp *resource.C
 }
 
 func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "userResource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var state userResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
@@ -459,6 +483,10 @@ func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	}
 	remote, err := r.describeUser(ctx, instanceID, userID)
 	if isConnectUserNotFound(err) {
+		tflog.Debug(ctx, "Connect user is absent and will be removed from state", map[string]any{
+			"operation":    "DescribeUser",
+			"result_count": 0,
+		})
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -482,6 +510,9 @@ func (r *userResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 }
 
 func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	ctx, finish := logging.Start(ctx, "userResource.Update", &resp.Diagnostics)
+	defer finish()
+
 	var prior userResourceModel
 	var planned userResourceModel
 	var configuredIdentityInfo types.Object
@@ -520,6 +551,10 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 	remote, err := r.describeUser(ctx, instanceID, userID)
 	if isConnectUserNotFound(err) {
+		tflog.Debug(ctx, "Retaining state for missing user during update", map[string]any{
+			"operation": "DescribeUser",
+			"decision":  "retain_state_for_recovery",
+		})
 		resp.Diagnostics.AddError("Connect User Missing During Update", fmt.Sprintf("Connect user %q disappeared before the planned update completed; state was retained for recovery", userID))
 		return
 	}
@@ -704,6 +739,9 @@ func overlayUserObject(state, desired types.Object, attributeTypes map[string]at
 }
 
 func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	ctx, finish := logging.Start(ctx, "userResource.Delete", &resp.Diagnostics)
+	defer finish()
+
 	var state userResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
@@ -714,6 +752,9 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		return
 	}
 	if state.Adopted.ValueBool() && !state.DestroyAdopted.ValueBool() {
+		tflog.Debug(ctx, "Retaining adopted Connect user during delete", map[string]any{
+			"decision": "retain_adopted_connect_user",
+		})
 		return
 	}
 	if !r.requireClient(&resp.Diagnostics) {
@@ -731,6 +772,9 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 }
 
 func (r *userResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	ctx, finish := logging.Start(ctx, "userResource.ImportState", &resp.Diagnostics)
+	defer finish()
+
 	instanceID, userID, found := strings.Cut(req.ID, ":")
 	if !found || instanceID == "" || userID == "" || strings.Contains(userID, ":") || strings.TrimSpace(instanceID) != instanceID || strings.TrimSpace(userID) != userID {
 		resp.Diagnostics.AddError("Unexpected Import Identifier", fmt.Sprintf("expected import identifier with format instance_id:user_id; got %q", req.ID))
@@ -795,7 +839,9 @@ func (r *userResource) listUsersByUsername(ctx context.Context, instanceID, user
 				matches = append(matches, user)
 			}
 		}
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "ListUsers", len(seenTokens)+1, len(output.UserSummaryList), hasNextPage)
+		if !hasNextPage {
 			break
 		}
 		token := aws.ToString(output.NextToken)
@@ -890,29 +936,33 @@ func (r *userResource) reconcileUser(ctx context.Context, instanceID, userID str
 	if tags != nil && tagChangesNeeded(remote.Tags, tags, r.tagConfig) && aws.ToString(remote.Arn) == "" {
 		return fmt.Errorf("cannot reconcile tags because Amazon Connect returned no user ARN")
 	}
-
 	if routingProfileID != "" && aws.ToString(remote.RoutingProfileId) != routingProfileID {
+		tflog.Debug(ctx, "Reconciling Connect user", map[string]any{"operation": "UpdateUserRoutingProfile"})
 		if _, err := r.client.UpdateUserRoutingProfile(ctx, &awsconnect.UpdateUserRoutingProfileInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), RoutingProfileId: aws.String(routingProfileID)}); err != nil {
 			return fmt.Errorf("could not update routing profile: %w", err)
 		}
 	}
 	if securityProfileIDs != nil && !equalUserStrings(remote.SecurityProfileIds, securityProfileIDs) {
+		tflog.Debug(ctx, "Reconciling Connect user", map[string]any{"operation": "UpdateUserSecurityProfiles"})
 		if _, err := r.client.UpdateUserSecurityProfiles(ctx, &awsconnect.UpdateUserSecurityProfilesInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), SecurityProfileIds: securityProfileIDs}); err != nil {
 			return fmt.Errorf("could not update security profiles: %w", err)
 		}
 	}
 	if manageIdentity && !equalUserIdentity(remote.IdentityInfo, identity) {
+		tflog.Debug(ctx, "Reconciling Connect user", map[string]any{"operation": "UpdateUserIdentityInfo"})
 		if _, err := r.client.UpdateUserIdentityInfo(ctx, &awsconnect.UpdateUserIdentityInfoInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), IdentityInfo: identity}); err != nil {
 			return fmt.Errorf("could not update identity information: %w", err)
 		}
 	}
 	if phoneChanged {
+		tflog.Debug(ctx, "Reconciling Connect user", map[string]any{"operation": "UpdateUserPhoneConfig"})
 		if _, err := r.client.UpdateUserPhoneConfig(ctx, &awsconnect.UpdateUserPhoneConfigInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), PhoneConfig: phone}); err != nil {
 			return fmt.Errorf("could not update phone configuration: %w", err)
 		}
 	}
 	if manageHierarchy {
 		if !equalUserOptionalString(remote.HierarchyGroupId, desiredHierarchy) {
+			tflog.Debug(ctx, "Reconciling Connect user", map[string]any{"operation": "UpdateUserHierarchy"})
 			if _, err := r.client.UpdateUserHierarchy(ctx, &awsconnect.UpdateUserHierarchyInput{InstanceId: aws.String(instanceID), UserId: aws.String(userID), HierarchyGroupId: desiredHierarchy}); err != nil {
 				return fmt.Errorf("could not update hierarchy group: %w", err)
 			}

@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/hans-m-song/terraform-provider-awscontrib/internal/conns"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	connectservice "github.com/hans-m-song/terraform-provider-awscontrib/internal/service/connect"
 	directoryservicedata "github.com/hans-m-song/terraform-provider-awscontrib/internal/service/directoryservicedata"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -15,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var _ provider.Provider = &AWSContribProvider{}
@@ -91,6 +93,9 @@ func (p *AWSContribProvider) Schema(_ context.Context, _ provider.SchemaRequest,
 }
 
 func (p *AWSContribProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
+	ctx, finish := logging.Start(ctx, "AWSContribProvider.Configure", &resp.Diagnostics)
+	defer finish()
+
 	var data AWSContribProviderModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -110,6 +115,10 @@ func (p *AWSContribProvider) Configure(ctx context.Context, req provider.Configu
 		config.Region = data.Region.ValueString()
 	}
 
+	tflog.Debug(ctx, "Loading AWS configuration", map[string]any{
+		"profile_configured": config.Profile != "",
+		"region_configured":  config.Region != "",
+	})
 	client, err := p.loadClient(ctx, config)
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to Configure AWS Client", "The AWS SDK configuration could not be loaded: "+err.Error())
@@ -249,6 +258,7 @@ func New(version string) func() provider.Provider {
 				connectservice.PhoneNumberDataSourceFactory(),
 				connectservice.ContactFlowModuleDataSourceFactory(),
 				connectservice.DataTableDataSourceFactory(),
+				connectservice.QueuesDataSourceFactory(),
 				connectservice.QuickConnectsDataSourceFactory(),
 				connectservice.RoutingProfilesDataSourceFactory(),
 				connectservice.SecurityProfilesDataSourceFactory(),

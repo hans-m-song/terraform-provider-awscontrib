@@ -8,11 +8,13 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const maxDataTablesPerPage = 1000
@@ -108,6 +110,9 @@ func (d *dataTableDataSource) Schema(_ context.Context, _ datasource.SchemaReque
 }
 
 func (d *dataTableDataSource) ValidateConfig(ctx context.Context, req datasource.ValidateConfigRequest, resp *datasource.ValidateConfigResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableDataSource.ValidateConfig", &resp.Diagnostics)
+	defer finish()
+
 	var data dataTableDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() || data.DataTableID.IsUnknown() || data.Name.IsUnknown() {
@@ -118,7 +123,10 @@ func (d *dataTableDataSource) ValidateConfig(ctx context.Context, req datasource
 	}
 }
 
-func (d *dataTableDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+func (d *dataTableDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "dataTableDataSource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -132,6 +140,9 @@ func (d *dataTableDataSource) Configure(_ context.Context, req datasource.Config
 }
 
 func (d *dataTableDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableDataSource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data dataTableDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -150,8 +161,10 @@ func (d *dataTableDataSource) Read(ctx context.Context, req datasource.ReadReque
 		return
 	}
 
+	lookupMode := "data_table_id"
 	tableID := data.DataTableID.ValueString()
 	if data.DataTableID.IsNull() {
+		lookupMode = "name"
 		var err error
 		tableID, err = d.searchByName(ctx, data.InstanceID.ValueString(), data.Name.ValueString())
 		if err != nil {
@@ -201,6 +214,13 @@ func (d *dataTableDataSource) Read(ctx context.Context, req datasource.ReadReque
 		}
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	if !resp.Diagnostics.HasError() {
+		tflog.Debug(ctx, "Completed data-table lookup", map[string]any{
+			"operation":    "DescribeDataTable",
+			"lookup_mode":  lookupMode,
+			"result_count": 1,
+		})
+	}
 }
 
 func dataTableStringValue(value *string) types.String {
@@ -238,6 +258,8 @@ func (d *dataTableDataSource) searchByName(ctx context.Context, instanceID, name
 		if output == nil {
 			return "", fmt.Errorf("SearchDataTables returned a nil response")
 		}
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "SearchDataTables", len(seenTokens)+1, len(output.DataTables), hasNextPage)
 		for _, table := range output.DataTables {
 			if aws.ToString(table.Name) != name {
 				continue
@@ -245,7 +267,7 @@ func (d *dataTableDataSource) searchByName(ctx context.Context, instanceID, name
 			matchCount++
 			matchedID = aws.ToString(table.Id)
 		}
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		if !hasNextPage {
 			break
 		}
 		token := aws.ToString(output.NextToken)
@@ -255,6 +277,7 @@ func (d *dataTableDataSource) searchByName(ctx context.Context, instanceID, name
 		seenTokens[token] = struct{}{}
 		input.NextToken = output.NextToken
 	}
+	logging.ExactLookup(ctx, "SearchDataTables", matchCount)
 	switch matchCount {
 	case 0:
 		return "", fmt.Errorf("no data table named %q was found in instance %q", name, instanceID)

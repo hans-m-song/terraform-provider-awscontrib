@@ -2,7 +2,11 @@
 
 ## Updated
 
-2026-12-06, Australia/Brisbane.
+2026-12-14, Australia/Brisbane.
+
+## v0.4.14 release candidate
+
+The owner accepted M19 and M20 for release. Standard queue discovery and provider logging are based on v0.4.13. Connect pacing changes remain separate. Local verification passed the full fixture-free suite, race checks for all internal packages, build, lint, clean reference regeneration and offline Terraform validation. No live AWS checks. Verify the signed release and Registry installation after publication.
 
 ## Connect user adoption and destroy opt-in release
 

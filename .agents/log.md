@@ -1,5 +1,15 @@
 # Durable project log
 
+## 2026-12-14 — Provider logging
+
+The owner approved M20 across both services and requested a caller such as `groupMemberResource.Create`. Attach the receiver and method to the Framework context with tflog so the outer action survives SDK middleware calls. Separate attempt failures from Terraform failures. Record each signed attempt and use final diagnostics for action outcomes. Log only safe metadata, never raw requests, responses, errors, diagnostics or customer values. See [logging levels](../docs/overview.md#provider-logging).
+
+Offline validation displayed `caller` and Terraform's separate `@caller` location with `TF_LOG_PROVIDER=DEBUG`. The provider-specific switch alone did not display these events in this CLI run.
+
+## 2026-12-14 — Standard queue discovery
+
+The owner narrowed M19-T01 to standard queues. Omit the proposed `queue_types` input and keep the computed `queue_type` field. Explicitly select STANDARD in both [ListQueues](https://docs.aws.amazon.com/connect/latest/APIReference/API_ListQueues.html) and [QueueSearchCriteria](https://docs.aws.amazon.com/connect/latest/APIReference/API_QueueSearchCriteria.html). An unfiltered ListQueues request would also return agent queues.
+
 ## 2026-12-05 — Opt-in destroy of adopted Connect objects
 
 Keep adoption provenance separate from deletion policy. `destroy_adopted` is a persisted per-resource opt-in for users and quick connects. The default retains adopted and imported objects. A successful apply must record the opt-in before Terraform deletes the resource during destroy, removal, or replacement.

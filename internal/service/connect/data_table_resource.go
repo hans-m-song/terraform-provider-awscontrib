@@ -11,6 +11,7 @@ import (
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
 	"github.com/hans-m-song/terraform-provider-awscontrib/internal/conns"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -22,6 +23,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var _ resource.Resource = &dataTableResource{}
@@ -196,7 +198,10 @@ func (r *dataTableResource) ConfigValidators(context.Context) []resource.ConfigV
 	return []resource.ConfigValidator{dataTableConfigValidator{}}
 }
 
-func (r *dataTableResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+func (r *dataTableResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "dataTableResource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -212,6 +217,9 @@ func (r *dataTableResource) Configure(_ context.Context, req resource.ConfigureR
 }
 
 func (r *dataTableResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableResource.ModifyPlan", &resp.Diagnostics)
+	defer finish()
+
 	if req.Plan.Raw.IsNull() {
 		return
 	}
@@ -269,6 +277,9 @@ func dataTablePlannedPrimary(value attr.Value) (bool, bool) {
 }
 
 func (r *dataTableResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableResource.Create", &resp.Diagnostics)
+	defer finish()
+
 	var planned dataTableModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -336,6 +347,9 @@ func (r *dataTableResource) Create(ctx context.Context, req resource.CreateReque
 }
 
 func (r *dataTableResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableResource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var state dataTableModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -357,6 +371,10 @@ func (r *dataTableResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return nil
 	})
 	if isDataTableNotFound(err) {
+		tflog.Debug(ctx, "Data table is absent and will be removed from state", map[string]any{
+			"operation":    "DescribeDataTable",
+			"result_count": 0,
+		})
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -366,6 +384,9 @@ func (r *dataTableResource) Read(ctx context.Context, req resource.ReadRequest, 
 }
 
 func (r *dataTableResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableResource.Update", &resp.Diagnostics)
+	defer finish()
+
 	var prior dataTableModel
 	var planned dataTableModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
@@ -397,6 +418,10 @@ func (r *dataTableResource) Update(ctx context.Context, req resource.UpdateReque
 		if err != nil {
 			return err
 		}
+		tflog.Debug(ctx, "Reconciling data-table components", map[string]any{
+			"attribute_count": len(configuration.attributes),
+			"default_count":   len(configuration.defaultValues),
+		})
 		if !dataTableMetadataEqual(remote.table, configuration) {
 			if _, err := r.client.UpdateDataTableMetadata(ctx, &awsconnect.UpdateDataTableMetadataInput{
 				DataTableId:    aws.String(key.dataTableID),
@@ -444,6 +469,9 @@ func (r *dataTableResource) Update(ctx context.Context, req resource.UpdateReque
 }
 
 func (r *dataTableResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableResource.Delete", &resp.Diagnostics)
+	defer finish()
+
 	var state dataTableModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() || !r.requireClient(&resp.Diagnostics) {
@@ -464,6 +492,9 @@ func (r *dataTableResource) Delete(ctx context.Context, req resource.DeleteReque
 }
 
 func (r *dataTableResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableResource.ImportState", &resp.Diagnostics)
+	defer finish()
+
 	parts := strings.SplitN(req.ID, ":", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		resp.Diagnostics.AddError("Unexpected Import Identifier", fmt.Sprintf("expected import identifier with format instance_id:data_table_id; got %q", req.ID))
@@ -672,6 +703,7 @@ func (r *dataTableResource) readRemoteSnapshot(ctx context.Context, key dataTabl
 		}
 		nextToken = page.NextToken
 		token := aws.ToString(nextToken)
+		logging.Page(ctx, "ListDataTableAttributes", len(seenAttributeTokens)+1, len(page.Attributes), token != "")
 		if token == "" {
 			break
 		}
@@ -926,6 +958,10 @@ func (r *dataTableResource) createDefaultValues(ctx context.Context, key dataTab
 	for _, name := range sortedStringMapKeys(values) {
 		requests = append(requests, connecttypes.DataTableValue{AttributeName: aws.String(name), Value: aws.String(values[name]), PrimaryValues: nil})
 	}
+	tflog.Debug(ctx, "Sending data-table DEFAULT create batch", map[string]any{
+		"operation":  "BatchCreateDataTableValue",
+		"batch_size": len(requests),
+	})
 	output, err := r.client.BatchCreateDataTableValue(ctx, &awsconnect.BatchCreateDataTableValueInput{DataTableId: aws.String(key.dataTableID), InstanceId: aws.String(key.instanceID), Values: requests})
 	if err != nil {
 		return fmt.Errorf("could not create DEFAULT values: %w", err)
@@ -965,10 +1001,20 @@ func (r *dataTableResource) reconcileDefaultValues(ctx context.Context, key data
 		}
 		deletes = append(deletes, connecttypes.DataTableDeleteValueIdentifier{AttributeName: aws.String(name), PrimaryValues: nil, LockVersion: remote[name].lockVersion})
 	}
+	tflog.Debug(ctx, "Calculated data-table DEFAULT changes", map[string]any{
+		"decision":     "reconcile_data_table_defaults",
+		"create_count": len(creates),
+		"update_count": len(updates),
+		"delete_count": len(deletes),
+	})
 	if err := r.createDefaultValues(ctx, key, creates); err != nil {
 		return err
 	}
 	if len(updates) != 0 {
+		tflog.Debug(ctx, "Sending data-table DEFAULT update batch", map[string]any{
+			"operation":  "BatchUpdateDataTableValue",
+			"batch_size": len(updates),
+		})
 		output, err := r.client.BatchUpdateDataTableValue(ctx, &awsconnect.BatchUpdateDataTableValueInput{DataTableId: aws.String(key.dataTableID), InstanceId: aws.String(key.instanceID), Values: updates})
 		if err != nil {
 			return fmt.Errorf("could not update DEFAULT values: %w", err)
@@ -981,6 +1027,10 @@ func (r *dataTableResource) reconcileDefaultValues(ctx context.Context, key data
 		}
 	}
 	if len(deletes) != 0 {
+		tflog.Debug(ctx, "Sending data-table DEFAULT delete batch", map[string]any{
+			"operation":  "BatchDeleteDataTableValue",
+			"batch_size": len(deletes),
+		})
 		output, err := r.client.BatchDeleteDataTableValue(ctx, &awsconnect.BatchDeleteDataTableValueInput{DataTableId: aws.String(key.dataTableID), InstanceId: aws.String(key.instanceID), Values: deletes})
 		if err != nil {
 			return fmt.Errorf("could not delete DEFAULT values: %w", err)
@@ -1072,6 +1122,9 @@ func (dataTableConfigValidator) MarkdownDescription(ctx context.Context) string 
 }
 
 func (dataTableConfigValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	ctx, finish := logging.Start(ctx, "dataTableConfigValidator.ValidateResource", &resp.Diagnostics)
+	defer finish()
+
 	var attributes types.Map
 	var defaultValues types.Map
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("attributes"), &attributes)...)

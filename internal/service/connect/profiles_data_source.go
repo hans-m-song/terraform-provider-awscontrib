@@ -9,10 +9,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const connectProfilesPerPage = 100
@@ -147,7 +149,10 @@ func connectProfilesAttribute(description string) datasourceschema.ListNestedAtt
 	}
 }
 
-func (d *routingProfilesDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+func (d *routingProfilesDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "routingProfilesDataSource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -164,7 +169,10 @@ func (d *routingProfilesDataSource) Configure(_ context.Context, req datasource.
 	d.client = factory.Connect()
 }
 
-func (d *securityProfilesDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+func (d *securityProfilesDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "securityProfilesDataSource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -182,6 +190,9 @@ func (d *securityProfilesDataSource) Configure(_ context.Context, req datasource
 }
 
 func (d *routingProfilesDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "routingProfilesDataSource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data routingProfilesDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -220,11 +231,27 @@ func (d *routingProfilesDataSource) Read(ctx context.Context, req datasource.Rea
 	if !data.NameContains.IsNull() {
 		nameContains = data.NameContains.ValueString()
 	}
+	operation := "ListRoutingProfiles"
+	if tagFilter != nil {
+		operation = "SearchRoutingProfiles"
+	}
 	data.RoutingProfiles = filterAndSortConnectProfiles(profiles, nameContains)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	if !resp.Diagnostics.HasError() {
+		tflog.Debug(ctx, "Computed routing-profile discovery results", map[string]any{
+			"operation":           operation,
+			"source_count":        len(profiles),
+			"result_count":        len(data.RoutingProfiles),
+			"tag_filter_enabled":  tagFilter != nil,
+			"name_filter_enabled": nameContains != "",
+		})
+	}
 }
 
 func (d *securityProfilesDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "securityProfilesDataSource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data securityProfilesDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -263,8 +290,21 @@ func (d *securityProfilesDataSource) Read(ctx context.Context, req datasource.Re
 	if !data.NameContains.IsNull() {
 		nameContains = data.NameContains.ValueString()
 	}
+	operation := "ListSecurityProfiles"
+	if tagFilter != nil {
+		operation = "SearchSecurityProfiles"
+	}
 	data.SecurityProfiles = filterAndSortConnectProfiles(profiles, nameContains)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	if !resp.Diagnostics.HasError() {
+		tflog.Debug(ctx, "Computed security-profile discovery results", map[string]any{
+			"operation":           operation,
+			"source_count":        len(profiles),
+			"result_count":        len(data.SecurityProfiles),
+			"tag_filter_enabled":  tagFilter != nil,
+			"name_filter_enabled": nameContains != "",
+		})
+	}
 }
 
 func (d *routingProfilesDataSource) routingProfiles(ctx context.Context, instanceID string, tagFilter *connecttypes.ControlPlaneTagFilter) ([]connectProfileDataSourceModel, error) {
@@ -386,8 +426,10 @@ func paginateConnectProfiles(ctx context.Context, operation string, fetch func(c
 		if err != nil {
 			return nil, err
 		}
+		hasNextPage := token != nil && aws.ToString(token) != ""
+		logging.Page(ctx, operation, len(seenTokens)+1, len(pageProfiles), hasNextPage)
 		profiles = append(profiles, pageProfiles...)
-		if token == nil || aws.ToString(token) == "" {
+		if !hasNextPage {
 			return profiles, nil
 		}
 

@@ -9,10 +9,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 const maxUsersPerPage = 500
@@ -116,7 +118,10 @@ func (d *usersDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, 
 	}
 }
 
-func (d *usersDataSource) Configure(_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+func (d *usersDataSource) Configure(ctx context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "usersDataSource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -134,6 +139,9 @@ func (d *usersDataSource) Configure(_ context.Context, req datasource.ConfigureR
 }
 
 func (d *usersDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "usersDataSource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data usersDataSourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -177,6 +185,16 @@ func (d *usersDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 	data.Users = users
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	if !resp.Diagnostics.HasError() {
+		tflog.Debug(ctx, "Computed user discovery results", map[string]any{
+			"operation":                 "SearchUsers",
+			"result_count":              len(data.Users),
+			"tag_filter_enabled":        tagFilter != nil,
+			"username_filter_enabled":   !data.UsernameContains.IsNull() && data.UsernameContains.ValueString() != "",
+			"first_name_filter_enabled": !data.FirstNameContains.IsNull() && data.FirstNameContains.ValueString() != "",
+			"last_name_filter_enabled":  !data.LastNameContains.IsNull() && data.LastNameContains.ValueString() != "",
+		})
+	}
 }
 
 func (d *usersDataSource) searchUsers(ctx context.Context, instanceID string, tagFilter *connecttypes.ControlPlaneTagFilter, username, firstName, lastName types.String) ([]usersDataSourceUserModel, error) {
@@ -198,6 +216,8 @@ func (d *usersDataSource) searchUsers(ctx context.Context, instanceID string, ta
 		if output == nil {
 			return nil, fmt.Errorf("SearchUsers returned a nil response")
 		}
+		hasNextPage := output.NextToken != nil && aws.ToString(output.NextToken) != ""
+		logging.Page(ctx, "SearchUsers", len(seenTokens)+1, len(output.Users), hasNextPage)
 
 		for _, user := range output.Users {
 			if !matchesUsersFilters(user, username, firstName, lastName) {
@@ -209,7 +229,7 @@ func (d *usersDataSource) searchUsers(ctx context.Context, instanceID string, ta
 			users = append(users, usersDataSourceUser(user))
 		}
 
-		if output.NextToken == nil || aws.ToString(output.NextToken) == "" {
+		if !hasNextPage {
 			return users, nil
 		}
 

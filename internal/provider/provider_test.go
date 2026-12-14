@@ -109,6 +109,7 @@ func TestProviderRegistersConnectDataSources(t *testing.T) {
 		"awscontrib_connect_phone_number",
 		"awscontrib_connect_contact_flow_module",
 		"awscontrib_connect_data_table",
+		"awscontrib_connect_queues",
 		"awscontrib_connect_quick_connects",
 		"awscontrib_connect_routing_profiles",
 		"awscontrib_connect_security_profiles",

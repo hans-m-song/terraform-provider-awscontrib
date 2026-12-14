@@ -1,5 +1,10 @@
 ## Unreleased
 
+## 0.4.14 (2026-12-14)
+
+- Add `awscontrib_connect_queues` to discover standard Amazon Connect queues by instance, case-sensitive name substring and tags.
+- Add structured provider logging with a `caller` field, action outcomes and per-attempt AWS metadata at TRACE.
+
 ## 0.4.13 (2026-12-11)
 
 - Pace Directory Service Data reads and writes per directory and allow at least six total SDK attempts for retryable requests. Higher configured limits still apply.

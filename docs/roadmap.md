@@ -12,6 +12,20 @@ Task and milestone IDs are immutable. Removed IDs are not reused.
 | Blocked | A recorded external decision or dependency prevents progress. |
 | Complete | Acceptance criteria and verification gates have passed. |
 
+## M20 — Provider logging
+
+Complete for v0.4.14. The owner accepted the [logging contract](overview.md#provider-logging) on 2026-12-14. Fixture-free checks cover caller propagation, outcomes, retries, throttling, pagination and exclusion of sensitive fields.
+
+- M20-T01 — Log provider, resource and data-source actions and results with a stable receiver and method in `caller`.
+- M20-T02 — Trace Connect and Directory Service Data request attempts and results using safe metadata.
+- M20-T03 — Log discovery and reconciliation decisions, adoption, import and membership confirmation.
+
+## M19 — Standard queue discovery
+
+### M19-T01 — List standard Amazon Connect queues
+
+Complete for v0.4.14. The owner accepted [standard queue discovery](data-sources/connect_queues.md) on 2026-12-14. Framework and mocked-client tests cover registration, standard-only requests, exact tags, case-sensitive substring filtering, sorted summaries, pagination, empty lists and failures.
+
 ## M17 — Idempotent Connect provisioning
 
 - Phase: accepted and locally verified on 2026-12-03 for v0.4.11. Mocked lifecycle tests, focused race tests, build, lint, and reproducible reference generation passed. A Terraform 1.14 loopback Connect fixture verified adoption, creation, reconciliation, an empty second plan, and destroy retention. No live AWS calls.

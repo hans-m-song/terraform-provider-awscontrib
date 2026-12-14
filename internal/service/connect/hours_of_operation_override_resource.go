@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	connecttypes "github.com/aws/aws-sdk-go-v2/service/connect/types"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -24,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var _ resource.Resource = &hoursOfOperationOverrideResource{}
@@ -215,7 +217,10 @@ func (r *hoursOfOperationOverrideResource) ConfigValidators(context.Context) []r
 	return []resource.ConfigValidator{hoursOfOperationOverrideConfigValidator{}}
 }
 
-func (r *hoursOfOperationOverrideResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+func (r *hoursOfOperationOverrideResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	_, finish := logging.Start(ctx, "hoursOfOperationOverrideResource.Configure", &resp.Diagnostics)
+	defer finish()
+
 	if req.ProviderData == nil {
 		return
 	}
@@ -233,6 +238,9 @@ func (r *hoursOfOperationOverrideResource) Configure(_ context.Context, req reso
 }
 
 func (r *hoursOfOperationOverrideResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	ctx, finish := logging.Start(ctx, "hoursOfOperationOverrideResource.Create", &resp.Diagnostics)
+	defer finish()
+
 	var data hoursOfOperationOverrideModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -267,6 +275,7 @@ func (r *hoursOfOperationOverrideResource) Create(ctx context.Context, req resou
 
 	data.OverrideID = types.StringValue(aws.ToString(output.HoursOfOperationOverrideId))
 	if data.OverrideType.IsNull() || data.OverrideType.IsUnknown() {
+		tflog.Debug(ctx, "Reading the override type selected by Amazon Connect", map[string]any{"operation": "DescribeHoursOfOperationOverride"})
 		data.OverrideType = types.StringNull()
 		resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 		resp.Diagnostics.Append(r.resolveOverrideType(ctx, &data)...)
@@ -278,6 +287,9 @@ func (r *hoursOfOperationOverrideResource) Create(ctx context.Context, req resou
 }
 
 func (r *hoursOfOperationOverrideResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	ctx, finish := logging.Start(ctx, "hoursOfOperationOverrideResource.Read", &resp.Diagnostics)
+	defer finish()
+
 	var data hoursOfOperationOverrideModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -297,6 +309,10 @@ func (r *hoursOfOperationOverrideResource) Read(ctx context.Context, req resourc
 	output, err := r.client.DescribeHoursOfOperationOverride(ctx, input)
 	if err != nil {
 		if isHoursOfOperationOverrideNotFound(err) {
+			tflog.Debug(ctx, "Hours-of-operation override is absent and will be removed from state", map[string]any{
+				"operation":    "DescribeHoursOfOperationOverride",
+				"result_count": 0,
+			})
 			resp.State.RemoveResource(ctx)
 			return
 		}
@@ -322,6 +338,9 @@ func (r *hoursOfOperationOverrideResource) Read(ctx context.Context, req resourc
 }
 
 func (r *hoursOfOperationOverrideResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	ctx, finish := logging.Start(ctx, "hoursOfOperationOverrideResource.Update", &resp.Diagnostics)
+	defer finish()
+
 	var prior hoursOfOperationOverrideModel
 	var planned hoursOfOperationOverrideModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
@@ -334,6 +353,22 @@ func (r *hoursOfOperationOverrideResource) Update(ctx context.Context, req resou
 		return
 	}
 
+	retainedFieldCount := 0
+	if planned.OverrideType.IsNull() {
+		retainedFieldCount++
+	}
+	if planned.Description.IsNull() {
+		retainedFieldCount++
+	}
+	if planned.Recurrence.IsNull() {
+		retainedFieldCount++
+	}
+	if retainedFieldCount > 0 {
+		tflog.Debug(ctx, "Retaining omitted hours-of-operation override fields", map[string]any{
+			"decision":             "retain_omitted_override_fields",
+			"retained_field_count": retainedFieldCount,
+		})
+	}
 	planned.OverrideType = preserveOptionalString(planned.OverrideType, prior.OverrideType)
 	planned.Description = preserveOptionalString(planned.Description, prior.Description)
 	planned.Recurrence = preserveOptionalObject(planned.Recurrence, prior.Recurrence)
@@ -378,6 +413,9 @@ func (r *hoursOfOperationOverrideResource) Update(ctx context.Context, req resou
 }
 
 func (r *hoursOfOperationOverrideResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	ctx, finish := logging.Start(ctx, "hoursOfOperationOverrideResource.Delete", &resp.Diagnostics)
+	defer finish()
+
 	var data hoursOfOperationOverrideModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
@@ -408,6 +446,9 @@ func (r *hoursOfOperationOverrideResource) Delete(ctx context.Context, req resou
 }
 
 func (r *hoursOfOperationOverrideResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	ctx, finish := logging.Start(ctx, "hoursOfOperationOverrideResource.ImportState", &resp.Diagnostics)
+	defer finish()
+
 	parts := strings.Split(req.ID, ":")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		resp.Diagnostics.AddError(
@@ -1061,6 +1102,9 @@ func (hoursOfOperationOverrideConfigValidator) MarkdownDescription(ctx context.C
 }
 
 func (hoursOfOperationOverrideConfigValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	ctx, finish := logging.Start(ctx, "hoursOfOperationOverrideConfigValidator.ValidateResource", &resp.Diagnostics)
+	defer finish()
+
 	var overrideType types.String
 	var timeWindows types.Set
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("override_type"), &overrideType)...)
