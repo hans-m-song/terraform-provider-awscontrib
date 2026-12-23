@@ -14,7 +14,7 @@ Task and milestone IDs are immutable. Removed IDs are not reused.
 
 ## M21 — IAM Identity Center application settings
 
-In progress. The owner approved both grant ownership models on 2026-12-22. All three resources use the shared SSO Admin client. Verify the examples, read-only import, drift detection, in-place updates, replacement and scoped deletion. Build and static checks precede owner acceptance. Focused mocked and Framework tests follow acceptance.
+Complete. The owner accepted all three resources at 319361f on 2026-12-23. Mocked Framework and SDK checks cover registration, read-only imports, updates, drift, deletion, grant selection, partial writes and retry handling. The isolated suite, race checks, build, lint and reference regeneration passed. No live AWS verification.
 
 - M21-T01 — Manage one application grant per application ARN and grant type. Support authorization code, JWT bearer, refresh token and token exchange. Preserve unrelated types.
 - M21-T02 — Manage the IAM authentication method for one application. Ignore formatting-only actor policy changes.

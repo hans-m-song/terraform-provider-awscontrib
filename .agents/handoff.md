@@ -6,9 +6,7 @@
 - [x] M21-T01 grant lifecycle implemented. Independent review prompted exact-one enforcement at apply, identity checks on update and explicit handling of ambiguous unknown grant types. Added SDK retries for propagation conflicts. Grant and connection package lint passed.
 - [x] M21-T02 IAM actor policy and M21-T03 authoritative application grants implemented. The owner requested both grant models with an ownership warning in each reference. Independent review covered empty lists, defaults and partial writes. Added import recovery guidance and normalization of repeated URI and audience strings.
 - [x] Preview based on 4514981 includes existing local Connect pacing changes. macOS ARM64 SHA-256 `d052f4d24864c27c6c38a78e075d5189210b906858ba7eaa4973c5220a5615d7`. Use `TF_CLI_CONFIG_FILE=/private/tmp/awscontrib-grants.ixuAoi/terraform.rc` for this preview only. This supersedes the earlier two-resource preview.
-- [x] Build, make lint, go vet ./..., terraform fmt -check -recursive examples, git diff --check, matching reference generations and offline terraform validate for all three example directories passed. Only the development override warning appeared. No tests or AWS calls.
-- [ ] Owner to verify singular updates and type replacement, plural additions and removal by omission or false on a separate application, and equivalent policy formatting. Verify read-only imports. After acceptance update the seven-resource expectation in internal/provider/provider_test.go and add focused mocked lifecycle, partial failure, policy, retry and Framework checks.
-- [ ] Obtain batch acceptance before automated tests. No live AWS access authorized.
+- [x] 2026-12-23 — Owner accepted the three SSO resources at 319361f for testing and requested merge to main. Updated registration coverage and added mocked Framework lifecycle, grant ownership, policy normalization, partial failure and SDK conflict retry tests. Isolated build, go vet, lint, unit suite, race checks and reference regeneration passed. No live AWS calls.
 - Preserve existing local Connect pacing and phone-book work.
 
 ## Updated
