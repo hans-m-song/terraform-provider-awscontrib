@@ -1,5 +1,15 @@
 # Durable project log
 
+## 2026-12-22 — M21-T03 grant ownership
+
+The owner chose to retain the singular resource and add a plural alternative with warnings on both. Choose one model per application across workspaces. Plural import takes only the application ARN. An omitted grant or false switch disables that grant. An empty set stays managed. Reconciliation reads all pages, checks for unplanned changes, puts changes before deletions and records acknowledged progress on partial failure. The APIs do not provide an atomic multi-grant write. Check AWS and import if a first write failed without state but succeeded remotely.
+
+## 2026-12-22 — M21 IAM Identity Center application settings
+
+The owner approved two standalone resources. [Upstream PR #47267](https://github.com/hashicorp/terraform-provider-aws/pull/47267) closed without merging. The grant key combines the application ARN and [AWS grant type](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_Grant.html). Infer the type from one configured attribute. Require it to be unambiguous before planning an update. Settings are unordered and each issuer has one audience set. The authentication method is IAM only.
+
+Both Put operations can overwrite existing settings. Check Get on create and require import for existing configurations. Concurrent writers can still race the check. Use the SDK retry budget for [propagation conflicts](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_PutApplicationGrant.html). Import uses the application ARN plus a comma and the full AWS type for grants, or only the ARN for IAM. Destroy removes imported settings as well.
+
 ## 2026-12-14 — Provider logging
 
 The owner approved M20 across both services and requested a caller such as `groupMemberResource.Create`. Attach the receiver and method to the Framework context with tflog so the outer action survives SDK middleware calls. Separate attempt failures from Terraform failures. Record each signed attempt and use final diagnostics for action outcomes. Log only safe metadata, never raw requests, responses, errors, diagnostics or customer values. See [logging levels](../docs/overview.md#provider-logging).

@@ -47,6 +47,20 @@ The compatibility baseline is Terraform CLI 1.0 or newer and Go 1.26. Protocol 6
 
 Provider configuration must support the AWS shared configuration and credentials files, including explicit `profile` selection. At implementation time, select the most well-supported maintained integration. Prefer stable AWS SDK for Go v2 APIs. Reuse a HashiCorp AWS configuration helper only if its then-current release status, maintenance, documentation, and upstream adoption make it better supported than direct SDK configuration. Record the evidence and pinned version; do not preserve a dependency merely because it was previously considered.
 
+## IAM Identity Center applications
+
+Use the application ARN from [aws_ssoadmin_application](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ssoadmin_application) with either of these resources.
+
+> **Warning:** Choose one grant ownership model per application ARN across all workspaces. Combining singular and plural resources can delete grants or cause repeated changes.
+
+- [Application grants](resources/ssoadmin_application_grants.md) owns the complete set. Import by ARN if grants already exist. Review the first plan carefully. An omitted grant or a false switch removes that grant. An ARN alone enforces an empty set. Destroy removes all grants. The provider [lists every page](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_ListApplicationGrants.html) and updates only the differences. A change to the set updates the resource in place.
+- [Application grant](resources/ssoadmin_application_grant.md) manages one grant per application and [AWS grant type](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_Grant.html). Set one of `authorization_code`, `jwt_bearer`, `refresh_token = true` or `token_exchange = true`. Redirect URIs, issuers and audiences are unordered sets. Combine each issuer’s audiences in one entry. Changing the selected type replaces the grant.
+- [Application authentication method](resources/ssoadmin_application_authentication_method.md) manages the IAM method and its entire [actor policy](https://docs.aws.amazon.com/singlesignon/latest/userguide/iam-auth-access-using-resource-based-policies.html). Use `jsonencode` and grant access only to the intended principals. The policy is stored in Terraform state.
+
+An application ARN change replaces either resource. Other settings update in place. Refresh reads the selected configuration and detects external deletion. Destroy deletes that configuration, including after import. Replacing or deleting a grant or method can interrupt token requests.
+
+Import existing settings before applying. The provider checks for an existing configuration before writing, but the [grant](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_PutApplicationGrant.html) and [method](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_PutApplicationAuthenticationMethod.html) writes are separate from this check. Avoid concurrent writes. AWS applies changes one grant at a time. After an interrupted apply, refresh and review the plan before retrying. If creation failed without recording state, check AWS and import any existing settings first.
+
 ## Provider logging
 
 Use `TF_LOG_PROVIDER=DEBUG terraform validate` to inspect offline validation. For an authorized Terraform operation, set `TF_LOG_PROVIDER=TRACE` to include individual AWS attempts. Terraform's [logging controls](https://developer.hashicorp.com/terraform/plugin/log/managing) apply across the run. A global `TF_LOG` setting takes precedence.

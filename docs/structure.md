@@ -11,6 +11,7 @@
 │   ├── conns/                      AWS SDK configuration, shared clients, scheduling and attempt logs
 │   └── service/
 │       ├── connect/                Connect resources, data sources, coordinators, tests
+│       ├── ssoadmin/               IAM Identity Center application grants and IAM authentication methods
 │       └── directoryservicedata/   Direct group membership lifecycle and SID verification
 ├── examples/                       tfplugindocs example inputs
 ├── docs/                           generated references plus project docs
@@ -128,7 +129,11 @@ Service packages must not import `internal/provider` or sibling services. Shared
 
 Start provider configuration, resource and data-source configuration, CRUD, import, plan modification and custom configuration validation with `logging.Start`. Supply the literal receiver type and method, defer the returned finish function, and pass the returned context to helpers and clients. Write decision events with [tflog](https://developer.hashicorp.com/terraform/plugin/log/writing). Keep attribute validation and schema enumeration quiet.
 
-Both clients register a [Finalize middleware](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/middleware.html) after signing inside the retry loop. Each operation stack owns its attempt counter. Keep the field allowlist in [provider logging](overview.md#provider-logging) and never forward arbitrary service responses or diagnostic messages.
+The Connect, Directory Service Data and SSO Admin clients register a [Finalize middleware](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/middleware.html) after signing inside the retry loop. Each operation stack owns its attempt counter. Keep the field allowlist in [provider logging](overview.md#provider-logging) and never forward arbitrary service responses or diagnostic messages.
+
+## IAM Identity Center boundary
+
+`internal/conns` caches one SSO Admin client per configured provider and adds [write propagation conflicts](https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_PutApplicationGrant.html) to the SDK retry policy. `internal/service/ssoadmin` owns the application ARN validator, narrow client interfaces, grant union mapping and IAM policy handling. The provider registers each constructor explicitly. The singular resource addresses a grant by ARN and type. The plural resource reads the complete grant set by ARN, compares unordered settings and applies per-type changes. The IAM method has independent ownership.
 
 ## Request scheduling boundary
 

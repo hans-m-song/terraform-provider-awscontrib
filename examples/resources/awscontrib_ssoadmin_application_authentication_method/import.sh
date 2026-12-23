@@ -1,0 +1,1 @@
+terraform import awscontrib_ssoadmin_application_authentication_method.iam 'arn:aws:sso::123456789012:application/ssoins-1234567890abcdef/apl-1234567890abcdef'

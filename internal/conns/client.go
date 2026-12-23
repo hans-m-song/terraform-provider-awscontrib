@@ -4,8 +4,10 @@ import (
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awsconnect "github.com/aws/aws-sdk-go-v2/service/connect"
 	"github.com/aws/aws-sdk-go-v2/service/directoryservicedata"
+	"github.com/aws/aws-sdk-go-v2/service/ssoadmin"
 )
 
 const directoryServiceDataMinRetryAttempts = 6
@@ -13,6 +15,9 @@ const directoryServiceDataMinRetryAttempts = 6
 type Client struct {
 	awsConfig aws.Config
 	TagConfig TagConfig
+
+	ssoAdminOnce   sync.Once
+	ssoAdminClient *ssoadmin.Client
 
 	connectOnce      sync.Once
 	connectClient    *awsconnect.Client
@@ -49,4 +54,15 @@ func (c *Client) DirectoryServiceData() *directoryservicedata.Client {
 	})
 
 	return c.directoryServiceDataClient
+}
+
+func (c *Client) SSOAdmin() *ssoadmin.Client {
+	c.ssoAdminOnce.Do(func() {
+		c.ssoAdminClient = ssoadmin.NewFromConfig(c.awsConfig, func(options *ssoadmin.Options) {
+			// SSO Admin reports a conflict while an earlier write propagates.
+			options.Retryer = retry.AddWithErrorCodes(options.Retryer, "ConflictException")
+			options.APIOptions = append(options.APIOptions, logAWSAttempts)
+		})
+	})
+	return c.ssoAdminClient
 }

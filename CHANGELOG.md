@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Manage IAM Identity Center application grants individually or as a complete set, and manage IAM authentication methods with import, drift detection and in-place configuration updates.
+
 ## 0.4.14 (2026-12-14)
 
 - Add `awscontrib_connect_queues` to discover standard Amazon Connect queues by instance, case-sensitive name substring and tags.

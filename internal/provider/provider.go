@@ -9,6 +9,7 @@ import (
 	"github.com/hans-m-song/terraform-provider-awscontrib/internal/logging"
 	connectservice "github.com/hans-m-song/terraform-provider-awscontrib/internal/service/connect"
 	directoryservicedata "github.com/hans-m-song/terraform-provider-awscontrib/internal/service/directoryservicedata"
+	"github.com/hans-m-song/terraform-provider-awscontrib/internal/service/ssoadmin"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -251,6 +252,9 @@ func New(version string) func() provider.Provider {
 				dataTableResourceFactory,
 				dataTableRecordResourceFactory,
 				directoryservicedata.NewGroupMemberResource,
+				ssoadmin.NewApplicationGrantResource,
+				ssoadmin.NewApplicationGrantsResource,
+				ssoadmin.NewApplicationAuthenticationMethodResource,
 				connectservice.UserResourceFactory(),
 				connectservice.QuickConnectResourceFactory(),
 			},

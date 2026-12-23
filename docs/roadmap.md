@@ -12,6 +12,14 @@ Task and milestone IDs are immutable. Removed IDs are not reused.
 | Blocked | A recorded external decision or dependency prevents progress. |
 | Complete | Acceptance criteria and verification gates have passed. |
 
+## M21 — IAM Identity Center application settings
+
+In progress. The owner approved both grant ownership models on 2026-12-22. All three resources use the shared SSO Admin client. Verify the examples, read-only import, drift detection, in-place updates, replacement and scoped deletion. Build and static checks precede owner acceptance. Focused mocked and Framework tests follow acceptance.
+
+- M21-T01 — Manage one application grant per application ARN and grant type. Support authorization code, JWT bearer, refresh token and token exchange. Preserve unrelated types.
+- M21-T02 — Manage the IAM authentication method for one application. Ignore formatting-only actor policy changes.
+- M21-T03 — Manage the complete grant set by application ARN. Verify import, additions, changes, removal by omission or false, empty state, partial failures and destroy. Warn against combining M21-T01 and M21-T03 on one application.
+
 ## M20 — Provider logging
 
 Complete for v0.4.14. The owner accepted the [logging contract](overview.md#provider-logging) on 2026-12-14. Fixture-free checks cover caller propagation, outcomes, retries, throttling, pagination and exclusion of sensitive fields.
