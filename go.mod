@@ -5,7 +5,7 @@ go 1.26
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.32.37
-	github.com/aws/aws-sdk-go-v2/service/connect v1.189.0
+	github.com/aws/aws-sdk-go-v2/service/connect v1.224.0
 	github.com/aws/aws-sdk-go-v2/service/directoryservicedata v1.10.6
 	github.com/aws/aws-sdk-go-v2/service/ssoadmin v1.56.0
 	github.com/aws/smithy-go v1.31.2
